@@ -59,3 +59,16 @@ if [ -n "$WALL_PATH" ] && [ -f "$WALL_PATH" ]; then
     chmod 0644 "$CACHE_DIR/wallpaper-blur.png.tmp"
     mv -f "$CACHE_DIR/wallpaper-blur.png.tmp" "$CACHE_DIR/wallpaper-blur.png"
 fi
+
+# 4. Keyboard layouts from Hyprland -> shared cache for greeter
+KB_LAYOUTS=""
+if command -v hyprctl >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
+    KB_LAYOUTS=$(hyprctl devices -j 2>/dev/null \
+        | jq -r '(.keyboards[] | select(.main == true) | .layout) // (.keyboards[0].layout) // empty' \
+        | head -n1 || true)
+fi
+if [ -n "$KB_LAYOUTS" ]; then
+    printf '%s\n' "$KB_LAYOUTS" > "$CACHE_DIR/kb-layouts.tmp"
+    chmod 0644 "$CACHE_DIR/kb-layouts.tmp"
+    mv -f "$CACHE_DIR/kb-layouts.tmp" "$CACHE_DIR/kb-layouts"
+fi

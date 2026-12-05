@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use crate::fprint::{self, FprintEvent};
 use crate::greetd::{GreetdClient, GreetdEvent};
+use crate::keyboard::{self, KeyboardLayout};
 use crate::pam;
 use crate::session_lock::SessionLock;
 use crate::sessions::{
@@ -656,11 +657,18 @@ fn build_primary_content(
 
     ui.refresh_avatar();
 
-    // Session selector on left (Greeter + Preview only)
+    // Bottom bar left: session selector (greeter/preview) + keyboard layout selector (all modes)
+    let left_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
     if mode != AppMode::Lock {
         let session_btn = build_session_selector(Rc::clone(&ui));
-        bottom_bar.set_start_widget(Some(&session_btn));
+        left_box.append(&session_btn);
+    }
+    if let Some(kb_btn) = build_keyboard_selector() {
+        left_box.append(&kb_btn);
+    }
+    bottom_bar.set_start_widget(Some(&left_box));
 
+    if mode != AppMode::Lock {
         let power_box = build_power_controls(mode);
         bottom_bar.set_end_widget(Some(&power_box));
     }
@@ -796,6 +804,87 @@ fn build_session_selector(ui: Rc<SharedUi>) -> gtk4::MenuButton {
     menu_btn.set_popover(Some(&popover));
     menu_btn.set_direction(gtk4::ArrowType::Up);
     menu_btn
+}
+
+fn build_keyboard_selector() -> Option<gtk4::MenuButton> {
+    let (layouts, initial_idx) = keyboard::discover_layouts();
+    if layouts.is_empty() {
+        return None;
+    }
+
+    let current: &KeyboardLayout = &layouts[initial_idx];
+    let label = gtk4::Label::new(Some(&format!("󰌌  {}", current.short_label)));
+
+    let popover = gtk4::Popover::new();
+    popover.add_css_class("session-popover");
+    popover.set_has_arrow(false);
+
+    let list_box = gtk4::Box::new(gtk4::Orientation::Vertical, 4);
+    let item_buttons: Rc<RefCell<Vec<gtk4::Button>>> = Rc::new(RefCell::new(Vec::new()));
+    let active_idx = Rc::new(Cell::new(initial_idx));
+
+    for layout in &layouts {
+        let btn = gtk4::Button::with_label(&layout.full_label);
+        btn.add_css_class("session-item");
+        if layout.index == initial_idx {
+            btn.add_css_class("selected");
+        }
+        let idx = layout.index;
+        let short = layout.short_label.clone();
+        let lbl_c = label.clone();
+        let pop_c = popover.clone();
+        let all_btns = Rc::clone(&item_buttons);
+        let active_c = Rc::clone(&active_idx);
+
+        btn.connect_clicked(move |_| {
+            keyboard::switch_layout(idx);
+            active_c.set(idx);
+            lbl_c.set_text(&format!("󰌌  {short}"));
+            for (i, b) in all_btns.borrow().iter().enumerate() {
+                if i == idx {
+                    b.add_css_class("selected");
+                } else {
+                    b.remove_css_class("selected");
+                }
+            }
+            pop_c.popdown();
+        });
+        item_buttons.borrow_mut().push(btn.clone());
+        list_box.append(&btn);
+    }
+
+    popover.set_child(Some(&list_box));
+
+    // Keep indicator in sync if user toggles layout via hardware shortcut (e.g. Alt+Shift)
+    if layouts.len() > 1 {
+        let layouts_poll = layouts.clone();
+        let lbl_poll = label.clone();
+        let btns_poll = Rc::clone(&item_buttons);
+        let active_poll = Rc::clone(&active_idx);
+        glib::timeout_add_local(Duration::from_millis(800), move || {
+            if let Some(live_idx) = keyboard::current_active_index() {
+                if live_idx < layouts_poll.len() && live_idx != active_poll.get() {
+                    active_poll.set(live_idx);
+                    lbl_poll.set_text(&format!("󰌌  {}", layouts_poll[live_idx].short_label));
+                    for (i, b) in btns_poll.borrow().iter().enumerate() {
+                        if i == live_idx {
+                            b.add_css_class("selected");
+                        } else {
+                            b.remove_css_class("selected");
+                        }
+                    }
+                }
+            }
+            glib::ControlFlow::Continue
+        });
+    }
+
+    let menu_btn = gtk4::MenuButton::new();
+    menu_btn.add_css_class("bar-pill");
+    menu_btn.set_child(Some(&label));
+    menu_btn.set_popover(Some(&popover));
+    menu_btn.set_direction(gtk4::ArrowType::Up);
+    Some(menu_btn)
 }
 
 fn build_power_controls(mode: AppMode) -> gtk4::Box {

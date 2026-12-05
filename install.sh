@@ -18,6 +18,7 @@ install -Dm755 "$BIN" /usr/local/bin/hyprgreet
 install -Dm755 "$SCRIPT_DIR/scripts/hyprgreet-sync" /usr/local/bin/hyprgreet-sync
 install -Dm755 "$SCRIPT_DIR/scripts/hyprgreet-launcher" /usr/lib/hyprgreet/hyprgreet-launcher
 install -Dm755 "$SCRIPT_DIR/scripts/check-password-only" /usr/lib/hyprgreet/check-password-only
+install -Dm644 "$SCRIPT_DIR/system/greetd-hyprland.lua" /usr/lib/hyprgreet/greetd-hyprland.lua
 
 # Runtime and shared theme/wallpaper/avatar cache
 install -Dm644 "$SCRIPT_DIR/system/tmpfiles-hyprgreet.conf" /etc/tmpfiles.d/hyprgreet.conf

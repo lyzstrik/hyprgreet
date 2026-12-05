@@ -360,36 +360,68 @@ menubutton > button:focus-visible {{
     font-size: 12px;
 }}
 
+popover.background.session-popover,
+popover.session-popover {{
+    font-family: "{font}", "JetBrainsMono Nerd Font", monospace;
+    color: {fg};
+    background: transparent;
+}}
+
+popover.background.session-popover > contents,
 popover.session-popover > contents {{
-    background-color: {elevated};
-    border: 1px solid rgba({blue_r}, {blue_g}, {blue_b}, 0.3);
+    background-color: rgba({surf_r}, {surf_g}, {surf_b}, 0.96);
+    background-image: none;
+    border: 1px solid rgba(255, 255, 255, 0.12);
     border-radius: 12px;
     padding: 6px;
+    box-shadow: 0 14px 34px rgba(0, 0, 0, 0.5);
+    color: {fg};
 }}
 
 .session-item {{
     background: transparent;
-    border: none;
+    background-image: none;
+    border: 1px solid transparent;
     border-radius: 8px;
-    padding: 8px 14px;
+    padding: 7px 14px;
     color: {fg};
+    font-family: "{font}", "JetBrainsMono Nerd Font", monospace;
     font-size: 13px;
+    font-weight: 500;
+    box-shadow: none;
+    outline: none;
 }}
 
 .session-item:hover {{
     background-color: rgba({blue_r}, {blue_g}, {blue_b}, 0.16);
+    border-color: rgba({blue_r}, {blue_g}, {blue_b}, 0.25);
+    color: {fg};
 }}
 
 .session-item.selected {{
+    background-color: rgba({blue_r}, {blue_g}, {blue_b}, 0.2);
+    border-color: rgba({blue_r}, {blue_g}, {blue_b}, 0.42);
     color: {blue};
     font-weight: 600;
+}}
+
+.bar-pill > button,
+menubutton.bar-pill > button {{
+    background: transparent;
+    background-image: none;
+    border: none;
+    box-shadow: none;
+    padding: 0;
+    color: {fg};
+    font-family: "{font}", "JetBrainsMono Nerd Font", monospace;
+    font-size: 13px;
+    font-weight: 500;
 }}
 "#,
             bg = self.bg,
             fg = self.fg,
             fg_muted = self.fg_muted,
             surface = self.surface,
-            elevated = self.elevated,
             blue = self.blue,
             green = self.green,
             red = self.red,

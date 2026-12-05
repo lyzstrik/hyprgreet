@@ -1,5 +1,6 @@
 mod fprint;
 mod greetd;
+mod keyboard;
 mod pam;
 mod session_lock;
 mod sessions;

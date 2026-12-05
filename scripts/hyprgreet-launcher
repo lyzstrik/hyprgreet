@@ -1,6 +1,5 @@
 #!/bin/sh
-export XKB_DEFAULT_LAYOUT="us,fr"
-export XKB_DEFAULT_OPTIONS="grp:alt_shift_toggle"
 export GDK_BACKEND="wayland"
 export GTK_THEME="adw-gtk3-dark"
-exec dbus-run-session cage -s -mlast -d -- /usr/local/bin/hyprgreet --greeter
+export XCURSOR_SIZE="24"
+exec dbus-run-session Hyprland --config /usr/lib/hyprgreet/greetd-hyprland.lua
