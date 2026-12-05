@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+# Syncs the current user's wayle palette, avatar (~/.face), and blurred wallpaper
+# into /var/cache/hyprgreet/ so both --greeter (user greeter) and --lock share
+# the exact same live theme and visuals.
+set -euo pipefail
+
+CACHE_DIR="/var/cache/hyprgreet"
+WAYLE_CFG="${XDG_CONFIG_HOME:-$HOME/.config}/wayle/config.toml"
+AVATAR_SRC="${1:-$HOME/.face}"
+WALL_ARG="${2:-}"
+
+mkdir -p "$CACHE_DIR" 2>/dev/null || true
+if [ ! -w "$CACHE_DIR" ]; then
+    echo "hyprgreet-sync: $CACHE_DIR is not writable by $(id -un)" >&2
+    exit 1
+fi
+
+# 1. Theme palette from wayle
+if [ -f "$WAYLE_CFG" ]; then
+    cp -f "$WAYLE_CFG" "$CACHE_DIR/theme.toml.tmp"
+    chmod 0644 "$CACHE_DIR/theme.toml.tmp"
+    mv -f "$CACHE_DIR/theme.toml.tmp" "$CACHE_DIR/theme.toml"
+fi
+
+# 2. Profile avatar (~/.face) -> 256x256 square PNG
+if [ -f "$AVATAR_SRC" ]; then
+    if command -v magick >/dev/null 2>&1; then
+        magick "$AVATAR_SRC" -auto-orient -resize 256x256^ -gravity center -extent 256x256 \
+            "$CACHE_DIR/avatar.png.tmp"
+    else
+        cp -f "$AVATAR_SRC" "$CACHE_DIR/avatar.png.tmp"
+    fi
+    chmod 0644 "$CACHE_DIR/avatar.png.tmp"
+    mv -f "$CACHE_DIR/avatar.png.tmp" "$CACHE_DIR/avatar.png"
+fi
+
+# 3. Current wallpaper (explicit arg -> awww query -> swww query -> hypr wallpaper dir)
+WALL_PATH="$WALL_ARG"
+if [ -z "$WALL_PATH" ] && command -v awww >/dev/null 2>&1; then
+    WALL_PATH=$(awww query 2>/dev/null | sed -n 's/.*image: //p' | head -n1 || true)
+fi
+if [ -z "$WALL_PATH" ] && command -v swww >/dev/null 2>&1; then
+    WALL_PATH=$(swww query 2>/dev/null | sed -n 's/.*image: //p' | head -n1 || true)
+fi
+if [ -z "$WALL_PATH" ] || [ ! -f "$WALL_PATH" ]; then
+    WALL_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/hypr/wallpaper"
+    if [ -d "$WALL_DIR" ]; then
+        WALL_PATH=$(find "$WALL_DIR" -maxdepth 1 -type f \( -name '*.png' -o -name '*.jpg' -o -name '*.webp' \) | sort | head -n1 || true)
+    fi
+fi
+
+if [ -n "$WALL_PATH" ] && [ -f "$WALL_PATH" ]; then
+    if command -v magick >/dev/null 2>&1; then
+        magick "$WALL_PATH" -auto-orient -resize 1920x1080^ -gravity center -extent 1920x1080 \
+            -blur 0x16 "$CACHE_DIR/wallpaper-blur.png.tmp"
+    else
+        cp -f "$WALL_PATH" "$CACHE_DIR/wallpaper-blur.png.tmp"
+    fi
+    chmod 0644 "$CACHE_DIR/wallpaper-blur.png.tmp"
+    mv -f "$CACHE_DIR/wallpaper-blur.png.tmp" "$CACHE_DIR/wallpaper-blur.png"
+fi

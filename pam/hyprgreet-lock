@@ -1,0 +1,7 @@
+#%PAM-1.0
+# Password-only PAM stack for `hyprgreet --lock`.
+# Fingerprint verification is handled directly over D-Bus (fprintd) so the
+# user can switch between fingerprint and password instantaneously.
+
+auth        include     system-auth
+account     include     system-auth

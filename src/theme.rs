@@ -1,0 +1,462 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone)]
+pub struct Theme {
+    pub font_family: String,
+    pub bg: String,
+    pub surface: String,
+    pub elevated: String,
+    pub fg: String,
+    pub fg_muted: String,
+    pub primary: String,
+    pub red: String,
+    pub yellow: String,
+    pub green: String,
+    pub blue: String,
+}
+
+impl Default for Theme {
+    fn default() -> Self {
+        Self {
+            font_family: "JetBrainsMono Nerd Font".to_string(),
+            bg: "#1e1f22".to_string(),
+            surface: "#282c34".to_string(),
+            elevated: "#26282b".to_string(),
+            fg: "#d1d5db".to_string(),
+            fg_muted: "#8b92a5".to_string(),
+            primary: "#457d58".to_string(),
+            red: "#d97377".to_string(),
+            yellow: "#d9ad6c".to_string(),
+            green: "#528b66".to_string(),
+            blue: "#6c9ce6".to_string(),
+        }
+    }
+}
+
+impl Theme {
+    pub fn load() -> Self {
+        let mut theme = Self::default();
+        let candidates = theme_paths();
+        for path in candidates {
+            if let Ok(content) = fs::read_to_string(&path) {
+                theme.apply_wayle_toml(&content);
+                break;
+            }
+        }
+        theme
+    }
+
+    fn apply_wayle_toml(&mut self, content: &str) {
+        let mut section = String::new();
+        for raw_line in content.lines() {
+            let line = raw_line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            if line.starts_with('[') && line.ends_with(']') {
+                section = line[1..line.len() - 1].trim().to_string();
+                continue;
+            }
+            let Some((k, v)) = line.split_once('=') else {
+                continue;
+            };
+            let key = k.trim();
+            let val = v.trim().trim_matches('"').trim_matches('\'');
+            if val.is_empty() {
+                continue;
+            }
+            match (section.as_str(), key) {
+                ("general", "font-sans") => self.font_family = val.to_string(),
+                ("styling.palette", "bg") => self.bg = val.to_string(),
+                ("styling.palette", "surface") => self.surface = val.to_string(),
+                ("styling.palette", "elevated") => self.elevated = val.to_string(),
+                ("styling.palette", "fg") => self.fg = val.to_string(),
+                ("styling.palette", "fg-muted") => self.fg_muted = val.to_string(),
+                ("styling.palette", "primary") => self.primary = val.to_string(),
+                ("styling.palette", "red") => self.red = val.to_string(),
+                ("styling.palette", "yellow") => self.yellow = val.to_string(),
+                ("styling.palette", "green") => self.green = val.to_string(),
+                ("styling.palette", "blue") => self.blue = val.to_string(),
+                _ => {}
+            }
+        }
+    }
+
+    pub fn to_css(&self) -> String {
+        let (bg_r, bg_g, bg_b) = parse_hex(&self.bg).unwrap_or((30, 31, 34));
+        let (surf_r, surf_g, surf_b) = parse_hex(&self.surface).unwrap_or((40, 44, 52));
+        let (blue_r, blue_g, blue_b) = parse_hex(&self.blue).unwrap_or((108, 156, 230));
+        let (green_r, green_g, green_b) = parse_hex(&self.primary).unwrap_or((69, 125, 88));
+        let (red_r, red_g, red_b) = parse_hex(&self.red).unwrap_or((217, 115, 119));
+        let font = &self.font_family;
+
+        format!(
+            r#"
+window.hyprgreet-root {{
+    background-color: {bg};
+    color: {fg};
+    font-family: "{font}", "JetBrainsMono Nerd Font", monospace;
+}}
+
+.bg-scrim {{
+    background: linear-gradient(
+        180deg,
+        rgba({bg_r}, {bg_g}, {bg_b}, 0.56) 0%,
+        rgba({bg_r}, {bg_g}, {bg_b}, 0.72) 55%,
+        rgba({bg_r}, {bg_g}, {bg_b}, 0.84) 100%
+    );
+}}
+
+.clock-time {{
+    font-size: 92px;
+    font-weight: 700;
+    letter-spacing: -2px;
+    color: {fg};
+    text-shadow: 0 4px 28px rgba(0, 0, 0, 0.45);
+}}
+
+.clock-date {{
+    font-size: 18px;
+    font-weight: 400;
+    color: {fg_muted};
+    letter-spacing: 0.4px;
+    margin-bottom: 24px;
+}}
+
+.avatar-ring {{
+    border-radius: 9999px;
+    padding: 3px;
+    border: 2.5px solid rgba({blue_r}, {blue_g}, {blue_b}, 0.78);
+    background-color: rgba({surf_r}, {surf_g}, {surf_b}, 0.85);
+    box-shadow: 0 12px 36px rgba(0, 0, 0, 0.45);
+    transition: border-color 180ms ease, box-shadow 180ms ease;
+}}
+
+.avatar-ring.state-scanning {{
+    border-color: rgba({blue_r}, {blue_g}, {blue_b}, 0.95);
+    box-shadow: 0 0 0 6px rgba({blue_r}, {blue_g}, {blue_b}, 0.16), 0 12px 36px rgba(0, 0, 0, 0.45);
+}}
+
+.avatar-ring.state-success {{
+    border-color: {green};
+    box-shadow: 0 0 0 8px rgba({green_r}, {green_g}, {green_b}, 0.25), 0 12px 36px rgba(0, 0, 0, 0.45);
+}}
+
+.avatar-ring.state-error {{
+    border-color: {red};
+    box-shadow: 0 0 0 8px rgba({red_r}, {red_g}, {red_b}, 0.22), 0 12px 36px rgba(0, 0, 0, 0.45);
+}}
+
+.avatar-clip {{
+    border-radius: 9999px;
+}}
+
+.avatar-fallback {{
+    font-size: 42px;
+    font-weight: 700;
+    color: {fg};
+    background-color: {surface};
+    border-radius: 9999px;
+}}
+
+.username-label {{
+    font-size: 19px;
+    font-weight: 600;
+    color: {fg};
+    margin-top: 14px;
+    margin-bottom: 18px;
+}}
+
+.user-pill {{
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 9999px;
+    padding: 4px 16px;
+    margin-top: 12px;
+    margin-bottom: 16px;
+    color: {fg};
+    font-size: 19px;
+    font-weight: 600;
+}}
+
+.user-pill:hover {{
+    background-color: rgba({surf_r}, {surf_g}, {surf_b}, 0.55);
+    border-color: rgba({blue_r}, {blue_g}, {blue_b}, 0.3);
+}}
+
+.fp-badge {{
+    min-width: 58px;
+    min-height: 58px;
+    border-radius: 9999px;
+    background-color: rgba({surf_r}, {surf_g}, {surf_b}, 0.78);
+    border: 1px solid rgba({blue_r}, {blue_g}, {blue_b}, 0.35);
+    font-size: 28px;
+    color: {blue};
+    transition: all 180ms ease;
+}}
+
+.fp-badge.state-success {{
+    border-color: {green};
+    color: {green};
+    background-color: rgba({green_r}, {green_g}, {green_b}, 0.18);
+}}
+
+.fp-badge.state-error {{
+    border-color: {red};
+    color: {red};
+    background-color: rgba({red_r}, {red_g}, {red_b}, 0.18);
+}}
+
+.pw-row {{
+    background-color: rgba({surf_r}, {surf_g}, {surf_b}, 0.84);
+    border: 1.5px solid rgba({blue_r}, {blue_g}, {blue_b}, 0.42);
+    border-radius: 12px;
+    padding: 4px 6px 4px 12px;
+    min-width: 286px;
+    min-height: 46px;
+    transition: border-color 150ms ease, box-shadow 150ms ease;
+}}
+
+.pw-row:focus-within {{
+    border-color: {blue};
+    box-shadow: 0 0 0 3px rgba({blue_r}, {blue_g}, {blue_b}, 0.18);
+}}
+
+.pw-row.state-error {{
+    border-color: {red};
+    box-shadow: 0 0 0 3px rgba({red_r}, {red_g}, {red_b}, 0.2);
+}}
+
+.pw-entry {{
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    color: {fg};
+    font-size: 15px;
+    caret-color: {blue};
+}}
+
+.pw-entry text {{
+    color: {fg};
+}}
+
+.pw-submit {{
+    min-width: 34px;
+    min-height: 34px;
+    border-radius: 8px;
+    background-color: rgba({blue_r}, {blue_g}, {blue_b}, 0.18);
+    border: 1px solid rgba({blue_r}, {blue_g}, {blue_b}, 0.35);
+    color: {fg};
+    font-size: 15px;
+    padding: 0;
+}}
+
+.pw-submit:hover {{
+    background-color: rgba({blue_r}, {blue_g}, {blue_b}, 0.32);
+}}
+
+.status-label {{
+    font-size: 13px;
+    color: {fg_muted};
+    min-height: 20px;
+    margin-top: 10px;
+}}
+
+.status-label.state-success {{
+    color: {green};
+}}
+
+.status-label.state-error {{
+    color: {red};
+}}
+
+.status-label.state-warn {{
+    color: {yellow};
+}}
+
+.method-switcher {{
+    background-color: rgba({surf_r}, {surf_g}, {surf_b}, 0.65);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 9999px;
+    padding: 4px;
+    margin-top: 18px;
+}}
+
+.method-btn {{
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 9999px;
+    padding: 6px 14px;
+    color: {fg_muted};
+    font-size: 12.5px;
+    font-weight: 500;
+    transition: all 140ms ease;
+}}
+
+.method-btn:hover {{
+    color: {fg};
+}}
+
+.method-btn.active {{
+    background-color: rgba({blue_r}, {blue_g}, {blue_b}, 0.2);
+    border-color: rgba({blue_r}, {blue_g}, {blue_b}, 0.45);
+    color: {fg};
+}}
+
+.bottom-bar {{
+    padding: 20px 28px;
+}}
+
+.bar-pill {{
+    background-color: rgba({surf_r}, {surf_g}, {surf_b}, 0.72);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 10px;
+    padding: 7px 14px;
+    color: {fg};
+    font-size: 13px;
+    font-weight: 500;
+    transition: background-color 140ms ease, border-color 140ms ease;
+}}
+
+.bar-pill:hover {{
+    background-color: rgba({surf_r}, {surf_g}, {surf_b}, 0.92);
+    border-color: rgba({blue_r}, {blue_g}, {blue_b}, 0.4);
+}}
+
+.bar-pill.danger-armed {{
+    border-color: {red};
+    color: {red};
+    background-color: rgba({red_r}, {red_g}, {red_b}, 0.16);
+}}
+
+.bar-muted {{
+    color: {fg_muted};
+    font-size: 12px;
+}}
+
+popover.session-popover > contents {{
+    background-color: {elevated};
+    border: 1px solid rgba({blue_r}, {blue_g}, {blue_b}, 0.3);
+    border-radius: 12px;
+    padding: 6px;
+}}
+
+.session-item {{
+    background: transparent;
+    border: none;
+    border-radius: 8px;
+    padding: 8px 14px;
+    color: {fg};
+    font-size: 13px;
+}}
+
+.session-item:hover {{
+    background-color: rgba({blue_r}, {blue_g}, {blue_b}, 0.16);
+}}
+
+.session-item.selected {{
+    color: {blue};
+    font-weight: 600;
+}}
+"#,
+            bg = self.bg,
+            fg = self.fg,
+            fg_muted = self.fg_muted,
+            surface = self.surface,
+            elevated = self.elevated,
+            blue = self.blue,
+            green = self.green,
+            red = self.red,
+            yellow = self.yellow,
+            font = font,
+            bg_r = bg_r,
+            bg_g = bg_g,
+            bg_b = bg_b,
+            surf_r = surf_r,
+            surf_g = surf_g,
+            surf_b = surf_b,
+            blue_r = blue_r,
+            blue_g = blue_g,
+            blue_b = blue_b,
+            green_r = green_r,
+            green_g = green_g,
+            green_b = green_b,
+            red_r = red_r,
+            red_g = red_g,
+            red_b = red_b,
+        )
+    }
+}
+
+fn theme_paths() -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+    if let Ok(home) = std::env::var("HOME") {
+        paths.push(PathBuf::from(&home).join(".config/wayle/config.toml"));
+    }
+    paths.push(PathBuf::from("/var/cache/hyprgreet/theme.toml"));
+    paths
+}
+
+pub fn find_avatar(username: &str) -> Option<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Ok(home) = std::env::var("HOME") {
+        candidates.push(PathBuf::from(&home).join(".face"));
+        candidates.push(PathBuf::from(&home).join(".face.icon"));
+    }
+    candidates.push(PathBuf::from(format!(
+        "/var/cache/hyprgreet/avatar-{username}.png"
+    )));
+    candidates.push(PathBuf::from("/var/cache/hyprgreet/avatar.png"));
+    candidates.push(PathBuf::from(format!(
+        "/var/lib/AccountsService/icons/{username}"
+    )));
+
+    candidates.into_iter().find(|p| is_readable_file(p))
+}
+
+pub fn find_wallpaper() -> Option<PathBuf> {
+    let candidates = [
+        PathBuf::from("/var/cache/hyprgreet/wallpaper-blur.png"),
+        PathBuf::from("/var/cache/hyprgreet/wallpaper.png"),
+        PathBuf::from("/usr/share/backgrounds/login-bg.png"),
+    ];
+    candidates.into_iter().find(|p| is_readable_file(p))
+}
+
+fn is_readable_file(path: &Path) -> bool {
+    path.is_file() && fs::File::open(path).is_ok()
+}
+
+fn parse_hex(s: &str) -> Option<(u8, u8, u8)> {
+    let hex = s.trim().trim_start_matches('#');
+    if hex.len() != 6 {
+        return None;
+    }
+    let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
+    let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
+    let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
+    Some((r, g, b))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_wayle_palette() {
+        let sample = r##"
+[general]
+font-sans = "JetBrainsMono Nerd Font"
+
+[styling.palette]
+bg = "#111214"
+blue = "#7aa2f7"
+"##;
+        let mut t = Theme::default();
+        t.apply_wayle_toml(sample);
+        assert_eq!(t.bg, "#111214");
+        assert_eq!(t.blue, "#7aa2f7");
+        assert_eq!(t.font_family, "JetBrainsMono Nerd Font");
+    }
+}
