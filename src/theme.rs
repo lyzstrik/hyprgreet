@@ -246,6 +246,15 @@ window.hyprgreet-root {{
     caret-color: {fg};
 }}
 
+.pw-entry > text,
+.pw-entry > text:focus {{
+    letter-spacing: 3px;
+}}
+
+.pw-entry > text > placeholder {{
+    letter-spacing: 0px;
+}}
+
 .pw-entry > image {{
     color: {fg_muted};
     opacity: 0.75;
