@@ -52,7 +52,7 @@ fi
 if [ -n "$WALL_PATH" ] && [ -f "$WALL_PATH" ]; then
     if command -v magick >/dev/null 2>&1; then
         magick "$WALL_PATH" -auto-orient -resize 1920x1080^ -gravity center -extent 1920x1080 \
-            -blur 0x16 "$CACHE_DIR/wallpaper-blur.png.tmp"
+            -scale 25% -blur 0x7 -resize 1920x1080! "$CACHE_DIR/wallpaper-blur.png.tmp"
     else
         cp -f "$WALL_PATH" "$CACHE_DIR/wallpaper-blur.png.tmp"
     fi

@@ -127,33 +127,35 @@ window.hyprgreet-root {{
 .avatar-ring {{
     border-radius: 9999px;
     padding: 3px;
-    border: 2.5px solid rgba({blue_r}, {blue_g}, {blue_b}, 0.78);
+    border: 2px solid rgba({blue_r}, {blue_g}, {blue_b}, 0.65);
     background-color: rgba({surf_r}, {surf_g}, {surf_b}, 0.85);
-    box-shadow: 0 12px 36px rgba(0, 0, 0, 0.45);
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.42);
     transition: border-color 180ms ease, box-shadow 180ms ease;
 }}
 
 .avatar-ring.state-scanning {{
-    border-color: rgba({blue_r}, {blue_g}, {blue_b}, 0.95);
-    box-shadow: 0 0 0 6px rgba({blue_r}, {blue_g}, {blue_b}, 0.16), 0 12px 36px rgba(0, 0, 0, 0.45);
+    border-color: rgba({blue_r}, {blue_g}, {blue_b}, 0.85);
+    box-shadow: 0 0 0 5px rgba({blue_r}, {blue_g}, {blue_b}, 0.14), 0 10px 30px rgba(0, 0, 0, 0.42);
 }}
 
 .avatar-ring.state-success {{
     border-color: {green};
-    box-shadow: 0 0 0 8px rgba({green_r}, {green_g}, {green_b}, 0.25), 0 12px 36px rgba(0, 0, 0, 0.45);
+    box-shadow: 0 0 0 6px rgba({green_r}, {green_g}, {green_b}, 0.24), 0 10px 30px rgba(0, 0, 0, 0.42);
 }}
 
 .avatar-ring.state-error {{
     border-color: {red};
-    box-shadow: 0 0 0 8px rgba({red_r}, {red_g}, {red_b}, 0.22), 0 12px 36px rgba(0, 0, 0, 0.45);
+    box-shadow: 0 0 0 6px rgba({red_r}, {red_g}, {red_b}, 0.22), 0 10px 30px rgba(0, 0, 0, 0.42);
 }}
 
 .avatar-clip {{
     border-radius: 9999px;
+    min-width: 112px;
+    min-height: 112px;
 }}
 
 .avatar-fallback {{
-    font-size: 42px;
+    font-size: 40px;
     font-weight: 700;
     color: {fg};
     background-color: {surface};
@@ -161,7 +163,7 @@ window.hyprgreet-root {{
 }}
 
 .username-label {{
-    font-size: 19px;
+    font-size: 18px;
     font-weight: 600;
     color: {fg};
     margin-top: 14px;
@@ -176,22 +178,22 @@ window.hyprgreet-root {{
     margin-top: 12px;
     margin-bottom: 16px;
     color: {fg};
-    font-size: 19px;
+    font-size: 18px;
     font-weight: 600;
+    outline: none;
 }}
 
 .user-pill:hover {{
     background-color: rgba({surf_r}, {surf_g}, {surf_b}, 0.55);
-    border-color: rgba({blue_r}, {blue_g}, {blue_b}, 0.3);
+    border-color: rgba(255, 255, 255, 0.12);
 }}
 
 .fp-badge {{
-    min-width: 58px;
-    min-height: 58px;
+    min-width: 56px;
+    min-height: 56px;
     border-radius: 9999px;
     background-color: rgba({surf_r}, {surf_g}, {surf_b}, 0.78);
     border: 1px solid rgba({blue_r}, {blue_g}, {blue_b}, 0.35);
-    font-size: 28px;
     color: {blue};
     transition: all 180ms ease;
 }}
@@ -209,51 +211,74 @@ window.hyprgreet-root {{
 }}
 
 .pw-row {{
-    background-color: rgba({surf_r}, {surf_g}, {surf_b}, 0.84);
-    border: 1.5px solid rgba({blue_r}, {blue_g}, {blue_b}, 0.42);
+    background-color: rgba({surf_r}, {surf_g}, {surf_b}, 0.82);
+    border: 1px solid rgba(255, 255, 255, 0.12);
     border-radius: 12px;
     padding: 4px 6px 4px 12px;
-    min-width: 286px;
-    min-height: 46px;
-    transition: border-color 150ms ease, box-shadow 150ms ease;
+    min-width: 280px;
+    min-height: 44px;
+    transition: border-color 150ms ease, background-color 150ms ease;
 }}
 
 .pw-row:focus-within {{
-    border-color: {blue};
-    box-shadow: 0 0 0 3px rgba({blue_r}, {blue_g}, {blue_b}, 0.18);
+    background-color: rgba({surf_r}, {surf_g}, {surf_b}, 0.94);
+    border-color: rgba(255, 255, 255, 0.28);
 }}
 
 .pw-row.state-error {{
     border-color: {red};
-    box-shadow: 0 0 0 3px rgba({red_r}, {red_g}, {red_b}, 0.2);
 }}
 
-.pw-entry {{
+.pw-entry,
+.pw-entry:focus,
+.pw-entry:focus-within,
+.pw-entry > text,
+.pw-entry > text:focus {{
     background: transparent;
+    background-color: transparent;
     border: none;
     box-shadow: none;
+    outline: none;
+    outline-width: 0;
+    outline-color: transparent;
     color: {fg};
-    font-size: 15px;
-    caret-color: {blue};
+    font-size: 14.5px;
+    caret-color: {fg};
 }}
 
-.pw-entry text {{
+.pw-entry > image {{
+    color: {fg_muted};
+    opacity: 0.75;
+}}
+
+.pw-entry > image:hover {{
     color: {fg};
+    opacity: 1;
+}}
+
+button,
+button:focus,
+button:focus-visible,
+menubutton > button:focus,
+menubutton > button:focus-visible {{
+    outline: none;
+    outline-width: 0;
 }}
 
 .pw-submit {{
-    min-width: 34px;
-    min-height: 34px;
+    min-width: 32px;
+    min-height: 32px;
     border-radius: 8px;
-    background-color: rgba({blue_r}, {blue_g}, {blue_b}, 0.18);
-    border: 1px solid rgba({blue_r}, {blue_g}, {blue_b}, 0.35);
+    background-color: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.1);
     color: {fg};
-    font-size: 15px;
+    font-size: 14px;
     padding: 0;
 }}
 
 .pw-submit:hover {{
-    background-color: rgba({blue_r}, {blue_g}, {blue_b}, 0.32);
+    background-color: rgba(255, 255, 255, 0.15);
+    border-color: rgba(255, 255, 255, 0.2);
 }}
 
 .status-label {{

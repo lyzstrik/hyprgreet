@@ -50,13 +50,15 @@ struct SharedUi {
 
     avatar_ring: gtk4::Box,
     avatar_container: gtk4::Box,
-    fp_badge: gtk4::Label,
+    fp_badge: gtk4::Box,
+    fp_icon: gtk4::Image,
     pw_row: gtk4::Box,
     pw_entry: gtk4::PasswordEntry,
     auth_stack: gtk4::Stack,
     status_label: gtk4::Label,
     btn_fp: gtk4::Button,
     btn_pw: gtk4::Button,
+    theme: Theme,
 
     greetd: Option<GreetdClient>,
     fp_cancel: RefCell<Option<Arc<AtomicBool>>>,
@@ -119,23 +121,52 @@ impl SharedUi {
         }
         let user = self.current_user();
         if let Some(path) = find_avatar(&user) {
-            let pic = gtk4::Picture::for_filename(&path);
-            pic.set_content_fit(gtk4::ContentFit::Cover);
-            pic.set_size_request(118, 118);
-            pic.set_hexpand(true);
-            pic.set_vexpand(true);
-            self.avatar_container.append(&pic);
-        } else {
-            let initial = user
-                .chars()
-                .next()
-                .unwrap_or('?')
-                .to_uppercase()
-                .to_string();
-            let fallback = gtk4::Label::new(Some(&initial));
-            fallback.add_css_class("avatar-fallback");
-            fallback.set_size_request(118, 118);
-            self.avatar_container.append(&fallback);
+            if let Ok(raw_pb) = gtk4::gdk_pixbuf::Pixbuf::from_file(&path) {
+                let w = raw_pb.width();
+                let h = raw_pb.height();
+                let side = w.min(h);
+                let crop_x = (w - side) / 2;
+                let crop_y = (h - side) / 2;
+                let square = raw_pb.new_subpixbuf(crop_x, crop_y, side, side);
+                let scaled = square
+                    .scale_simple(224, 224, gtk4::gdk_pixbuf::InterpType::Bilinear)
+                    .unwrap_or(square);
+
+                let area = gtk4::DrawingArea::new();
+                area.set_content_width(112);
+                area.set_content_height(112);
+                area.set_hexpand(false);
+                area.set_vexpand(false);
+                area.set_halign(gtk4::Align::Center);
+                area.set_valign(gtk4::Align::Center);
+                area.set_draw_func(move |_, cr, width, height| {
+                    let wf = width as f64;
+                    let hf = height as f64;
+                    cr.arc(wf / 2.0, hf / 2.0, wf.min(hf) / 2.0, 0.0, std::f64::consts::TAU);
+                    cr.clip();
+                    cr.scale(wf / scaled.width() as f64, hf / scaled.height() as f64);
+                    cr.set_source_pixbuf(&scaled, 0.0, 0.0);
+                    let _ = cr.paint();
+                });
+                self.avatar_container.append(&area);
+                return;
+            }
+        }
+        let initial = user
+            .chars()
+            .next()
+            .unwrap_or('?')
+            .to_uppercase()
+            .to_string();
+        let fallback = gtk4::Label::new(Some(&initial));
+        fallback.add_css_class("avatar-fallback");
+        fallback.set_size_request(112, 112);
+        self.avatar_container.append(&fallback);
+    }
+
+    fn set_fp_icon_svg(&self, ok: bool, color: &str) {
+        if let Some(tex) = make_svg_texture(if ok { check_svg(color) } else { fingerprint_svg(color) }) {
+            self.fp_icon.set_paintable(Some(&tex));
         }
     }
 
@@ -150,7 +181,7 @@ impl SharedUi {
         self.auth_stack.set_visible_child_name("fingerprint");
         self.btn_fp.add_css_class("active");
         self.btn_pw.remove_css_class("active");
-        self.fp_badge.set_text("󰈷");
+        self.set_fp_icon_svg(false, &self.theme.blue);
         self.set_status("Touch the sensor", "scanning");
 
         match self.mode {
@@ -326,6 +357,7 @@ pub fn build_app_ui(
     let ui = build_primary_content(
         &primary_window,
         mode,
+        theme,
         users,
         sessions,
         initial_session_idx,
@@ -430,6 +462,7 @@ fn make_background_overlay() -> gtk4::Overlay {
     if let Some(wall) = find_wallpaper() {
         let pic = gtk4::Picture::for_filename(&wall);
         pic.set_content_fit(gtk4::ContentFit::Cover);
+        pic.set_can_shrink(true);
         pic.set_hexpand(true);
         pic.set_vexpand(true);
         overlay.set_child(Some(&pic));
@@ -452,6 +485,7 @@ fn make_background_overlay() -> gtk4::Overlay {
 fn build_primary_content(
     window: &gtk4::Window,
     mode: AppMode,
+    theme: Theme,
     users: Vec<String>,
     sessions: Vec<SessionEntry>,
     initial_session_idx: usize,
@@ -486,7 +520,9 @@ fn build_primary_content(
     let avatar_container = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
     avatar_container.add_css_class("avatar-clip");
     avatar_container.set_overflow(gtk4::Overflow::Hidden);
-    avatar_container.set_size_request(118, 118);
+    avatar_container.set_size_request(112, 112);
+    avatar_container.set_hexpand(false);
+    avatar_container.set_vexpand(false);
     avatar_container.set_halign(gtk4::Align::Center);
     avatar_container.set_valign(gtk4::Align::Center);
     avatar_ring.append(&avatar_container);
@@ -518,9 +554,22 @@ fn build_primary_content(
     // Fingerprint page
     let fp_box = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
     fp_box.set_halign(gtk4::Align::Center);
-    let fp_badge = gtk4::Label::new(Some("󰈷"));
+    let fp_badge = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
     fp_badge.add_css_class("fp-badge");
     fp_badge.set_halign(gtk4::Align::Center);
+    fp_badge.set_valign(gtk4::Align::Center);
+    fp_badge.set_size_request(56, 56);
+
+    let fp_icon = gtk4::Image::new();
+    fp_icon.set_pixel_size(26);
+    fp_icon.set_halign(gtk4::Align::Center);
+    fp_icon.set_valign(gtk4::Align::Center);
+    fp_icon.set_hexpand(true);
+    fp_icon.set_vexpand(true);
+    if let Some(tex) = make_svg_texture(fingerprint_svg(&theme.blue)) {
+        fp_icon.set_paintable(Some(&tex));
+    }
+    fp_badge.append(&fp_icon);
     fp_box.append(&fp_badge);
     auth_stack.add_named(&fp_box, Some("fingerprint"));
 
@@ -591,12 +640,14 @@ fn build_primary_content(
         avatar_ring,
         avatar_container,
         fp_badge,
+        fp_icon,
         pw_row,
         pw_entry,
         auth_stack,
         status_label,
         btn_fp,
         btn_pw,
+        theme,
         greetd,
         fp_cancel: RefCell::new(None),
         lock_tx,
@@ -897,7 +948,7 @@ fn poll_greetd_events(ui: Rc<SharedUi>, rx: Receiver<GreetdEvent>, app: gtk4::Ap
                     }
                 }
                 GreetdEvent::Authenticated => {
-                    ui.fp_badge.set_text("󰄬");
+                    ui.set_fp_icon_svg(true, &ui.theme.green);
                     ui.set_status("Starting session…", "success");
                     let session = ui.current_session();
                     if let Some(ref client) = ui.greetd {
@@ -925,7 +976,7 @@ fn poll_lock_events(ui: Rc<SharedUi>, rx: Receiver<LockMsg>) {
                         }
                     }
                     FprintEvent::Match => {
-                        ui.fp_badge.set_text("󰄬");
+                        ui.set_fp_icon_svg(true, &ui.theme.green);
                         ui.set_status("Verified", "success");
                         let ui_u = Rc::clone(&ui);
                         glib::timeout_add_local_once(Duration::from_millis(160), move || {
@@ -939,6 +990,7 @@ fn poll_lock_events(ui: Rc<SharedUi>, rx: Receiver<LockMsg>) {
                     }
                     FprintEvent::NoMatch { remaining } => {
                         if ui.method.get() == AuthMethod::Fingerprint {
+                            ui.set_fp_icon_svg(false, &ui.theme.red);
                             if remaining > 0 {
                                 ui.set_status(
                                     &format!("Didn't match ({remaining} left)"),
@@ -976,4 +1028,21 @@ fn poll_lock_events(ui: Rc<SharedUi>, rx: Receiver<LockMsg>) {
         }
         glib::ControlFlow::Continue
     });
+}
+
+fn make_svg_texture(svg: String) -> Option<gdk::Texture> {
+    let bytes = glib::Bytes::from_owned(svg.into_bytes());
+    gdk::Texture::from_bytes(&bytes).ok()
+}
+
+fn fingerprint_svg(color: &str) -> String {
+    format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="{color}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 10a2 2 0 0 0-2 2c0 1.02-.1 2.51-.26 4"/><path d="M14 13.12c0 2.38 0 6.38-1 8.88"/><path d="M17.29 21.02c.12-.6.43-2.3.5-3.02"/><path d="M2 12a10 10 0 0 1 18-6"/><path d="M2 16h.01"/><path d="M21.8 16c.2-2 .131-5.354 0-6"/><path d="M5 19.5C5.5 18 6 15 6 12a6 6 0 0 1 .34-2"/><path d="M8.65 22c.21-.66.45-1.32.57-2"/><path d="M9 6.8a6 6 0 0 1 9 5.2v2"/></svg>"##
+    )
+}
+
+fn check_svg(color: &str) -> String {
+    format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="{color}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>"##
+    )
 }
