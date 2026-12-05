@@ -399,7 +399,8 @@ popover.session-popover {{
 }}
 
 popover.background.session-popover > contents,
-popover.session-popover > contents {{
+popover.session-popover > contents,
+.inline-menu {{
     background-color: rgba({surf_r}, {surf_g}, {surf_b}, 0.96);
     background-image: none;
     border: 1px solid rgba(255, 255, 255, 0.12);
@@ -407,6 +408,7 @@ popover.session-popover > contents {{
     padding: 6px;
     box-shadow: 0 14px 34px rgba(0, 0, 0, 0.5);
     color: {fg};
+    font-family: "{font}", "JetBrainsMono Nerd Font", monospace;
 }}
 
 .session-item {{

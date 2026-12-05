@@ -717,22 +717,28 @@ fn build_primary_content(
 
     // Bottom bar left: session selector (greeter/preview) + keyboard layout selector (all modes)
     let left_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
+    left_box.set_valign(gtk4::Align::End);
     if mode != AppMode::Lock {
         let session_btn = build_session_selector(Rc::clone(&ui));
+        session_btn.set_valign(gtk4::Align::End);
         left_box.append(&session_btn);
     }
-    if let Some(kb_btn) = build_keyboard_selector() {
-        left_box.append(&kb_btn);
+    if let Some(kb_widget) = build_keyboard_selector() {
+        kb_widget.set_valign(gtk4::Align::End);
+        left_box.append(&kb_widget);
     }
     bottom_bar.set_start_widget(Some(&left_box));
 
     if mode != AppMode::Lock {
         let power_box = build_power_controls(mode);
+        power_box.set_valign(gtk4::Align::End);
         bottom_bar.set_end_widget(Some(&power_box));
     }
 
-    root.append(&bottom_bar);
+    // Bottom bar as independent overlay layer so expanding menus never shift center content
+    bottom_bar.set_valign(gtk4::Align::End);
     overlay.add_overlay(&root);
+    overlay.add_overlay(&bottom_bar);
     window.set_child(Some(&overlay));
 
     // Wire user cycle button
@@ -871,20 +877,28 @@ fn build_session_selector(ui: Rc<SharedUi>) -> gtk4::MenuButton {
     menu_btn
 }
 
-fn build_keyboard_selector() -> Option<gtk4::MenuButton> {
+fn build_keyboard_selector() -> Option<gtk4::Box> {
     let (layouts, initial_idx) = keyboard::discover_layouts();
     if layouts.is_empty() {
         return None;
     }
 
+    let container = gtk4::Box::new(gtk4::Orientation::Vertical, 6);
+    container.set_halign(gtk4::Align::Start);
+
+    let revealer = gtk4::Revealer::new();
+    revealer.set_transition_type(gtk4::RevealerTransitionType::SlideUp);
+    revealer.set_transition_duration(140);
+    revealer.set_reveal_child(false);
+
+    let menu_box = gtk4::Box::new(gtk4::Orientation::Vertical, 4);
+    menu_box.add_css_class("inline-menu");
+
     let current: &KeyboardLayout = &layouts[initial_idx];
-    let label = gtk4::Label::new(Some(&format!("󰌌  {}", current.short_label)));
+    let toggle_btn = gtk4::Button::with_label(&format!("󰌌  {}", current.short_label));
+    toggle_btn.add_css_class("bar-pill");
+    toggle_btn.set_halign(gtk4::Align::Start);
 
-    let popover = gtk4::Popover::new();
-    popover.add_css_class("session-popover");
-    popover.set_has_arrow(false);
-
-    let list_box = gtk4::Box::new(gtk4::Orientation::Vertical, 4);
     let item_buttons: Rc<RefCell<Vec<gtk4::Button>>> = Rc::new(RefCell::new(Vec::new()));
     let active_idx = Rc::new(Cell::new(initial_idx));
 
@@ -896,15 +910,15 @@ fn build_keyboard_selector() -> Option<gtk4::MenuButton> {
         }
         let idx = layout.index;
         let short = layout.short_label.clone();
-        let lbl_c = label.clone();
-        let pop_c = popover.clone();
+        let toggle_c = toggle_btn.clone();
+        let rev_c = revealer.clone();
         let all_btns = Rc::clone(&item_buttons);
         let active_c = Rc::clone(&active_idx);
 
         btn.connect_clicked(move |_| {
             keyboard::switch_layout(idx);
             active_c.set(idx);
-            lbl_c.set_text(&format!("󰌌  {short}"));
+            toggle_c.set_label(&format!("󰌌  {short}"));
             for (i, b) in all_btns.borrow().iter().enumerate() {
                 if i == idx {
                     b.add_css_class("selected");
@@ -912,25 +926,32 @@ fn build_keyboard_selector() -> Option<gtk4::MenuButton> {
                     b.remove_css_class("selected");
                 }
             }
-            pop_c.popdown();
+            rev_c.set_reveal_child(false);
         });
         item_buttons.borrow_mut().push(btn.clone());
-        list_box.append(&btn);
+        menu_box.append(&btn);
     }
 
-    popover.set_child(Some(&list_box));
+    revealer.set_child(Some(&menu_box));
+
+    {
+        let rev_t = revealer.clone();
+        toggle_btn.connect_clicked(move |_| {
+            rev_t.set_reveal_child(!rev_t.reveals_child());
+        });
+    }
 
     // Keep indicator in sync if user toggles layout via hardware shortcut (e.g. Alt+Shift)
     if layouts.len() > 1 {
         let layouts_poll = layouts.clone();
-        let lbl_poll = label.clone();
+        let toggle_poll = toggle_btn.clone();
         let btns_poll = Rc::clone(&item_buttons);
         let active_poll = Rc::clone(&active_idx);
         glib::timeout_add_local(Duration::from_millis(800), move || {
             if let Some(live_idx) = keyboard::current_active_index() {
                 if live_idx < layouts_poll.len() && live_idx != active_poll.get() {
                     active_poll.set(live_idx);
-                    lbl_poll.set_text(&format!("󰌌  {}", layouts_poll[live_idx].short_label));
+                    toggle_poll.set_label(&format!("󰌌  {}", layouts_poll[live_idx].short_label));
                     for (i, b) in btns_poll.borrow().iter().enumerate() {
                         if i == live_idx {
                             b.add_css_class("selected");
@@ -944,12 +965,9 @@ fn build_keyboard_selector() -> Option<gtk4::MenuButton> {
         });
     }
 
-    let menu_btn = gtk4::MenuButton::new();
-    menu_btn.add_css_class("bar-pill");
-    menu_btn.set_child(Some(&label));
-    menu_btn.set_popover(Some(&popover));
-    menu_btn.set_direction(gtk4::ArrowType::Up);
-    Some(menu_btn)
+    container.append(&revealer);
+    container.append(&toggle_btn);
+    Some(container)
 }
 
 fn build_power_controls(mode: AppMode) -> gtk4::Box {
