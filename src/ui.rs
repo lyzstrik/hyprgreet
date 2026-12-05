@@ -327,6 +327,9 @@ pub fn build_app_ui(
     mode: AppMode,
     lock_opt: Option<SessionLock>,
 ) {
+    if let Some(settings) = gtk4::Settings::default() {
+        settings.set_gtk_error_bell(false);
+    }
     let theme = Theme::load();
     load_css(&theme);
 
@@ -748,6 +751,13 @@ fn build_primary_content(
                 return glib::Propagation::Stop;
             }
             return glib::Propagation::Proceed;
+        }
+
+        if (keyval == gdk::Key::BackSpace || keyval == gdk::Key::Delete)
+            && ui_key.method.get() == AuthMethod::Password
+            && ui_key.pw_entry.text().is_empty()
+        {
+            return glib::Propagation::Stop;
         }
 
         if ui_key.method.get() == AuthMethod::Fingerprint {

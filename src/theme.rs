@@ -127,9 +127,9 @@ window.hyprgreet-root {{
 .avatar-ring {{
     border-radius: 9999px;
     padding: 3px;
-    border: 2px solid rgba({blue_r}, {blue_g}, {blue_b}, 0.65);
+    border: 2px solid rgba({blue_r}, {blue_g}, {blue_b}, 0.85);
     background-color: rgba({surf_r}, {surf_g}, {surf_b}, 0.85);
-    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.42);
+    box-shadow: 0 0 0 5px rgba({blue_r}, {blue_g}, {blue_b}, 0.14), 0 10px 30px rgba(0, 0, 0, 0.42);
     transition: border-color 180ms ease, box-shadow 180ms ease;
 }}
 
