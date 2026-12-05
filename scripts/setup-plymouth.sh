@@ -22,6 +22,50 @@ for f in "$THEME_SRC"/*; do
     install -Dm644 "$f" "/usr/share/plymouth/themes/hyprgreet/$(basename "$f")"
 done
 
+# Configure /etc/vconsole.conf so Plymouth libxkbcommon supports US + FR via Alt+Shift
+# while keeping KEYMAP=us as the primary boot layout.
+if [ -f /etc/vconsole.conf ]; then
+    if [ ! -f /etc/vconsole.conf.hyprgreet.bak ]; then
+        cp -a /etc/vconsole.conf /etc/vconsole.conf.hyprgreet.bak
+    fi
+    python3 - <<'PY'
+from pathlib import Path
+
+p = Path("/etc/vconsole.conf")
+lines = p.read_text(encoding="utf-8").splitlines()
+kv = {}
+out = []
+for line in lines:
+    s = line.strip()
+    if s and not s.startswith("#") and "=" in s:
+        k, v = s.split("=", 1)
+        kv[k.strip()] = v.strip()
+
+kv.setdefault("KEYMAP", "us")
+kv["XKBLAYOUT"] = "us,fr"
+opts = [o for o in kv.get("XKBOPTIONS", "").strip('"').split(",") if o and o != "grp:alt_shift_toggle"]
+opts.insert(0, "grp:alt_shift_toggle")
+kv["XKBOPTIONS"] = ",".join(opts)
+
+written = set()
+for line in lines:
+    s = line.strip()
+    if s and not s.startswith("#") and "=" in s:
+        k = s.split("=", 1)[0].strip()
+        if k in kv:
+            out.append(f"{k}={kv[k]}")
+            written.add(k)
+            continue
+    out.append(line)
+for k in ("KEYMAP", "XKBLAYOUT", "XKBOPTIONS"):
+    if k not in written and k in kv:
+        out.append(f"{k}={kv[k]}")
+
+p.write_text("\n".join(out) + "\n", encoding="utf-8")
+PY
+    echo "[✓] Configured /etc/vconsole.conf for QWERTY/AZERTY (Alt+Shift) in Plymouth"
+fi
+
 # Back up /etc/mkinitcpio.conf once
 if [ ! -f /etc/mkinitcpio.conf.hyprgreet.bak ]; then
     cp -a /etc/mkinitcpio.conf /etc/mkinitcpio.conf.hyprgreet.bak

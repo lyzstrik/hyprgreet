@@ -1,0 +1,8 @@
+#!/bin/sh
+# Clears VT1, hides cursor, and sends session stdout/stderr (uwsm, Hyprland, etc.)
+# into journald so zero terminal text flashes on /dev/tty1 during login handoff.
+printf '\033[?25l\033[2J\033[H' 2>/dev/null || true
+if command -v systemd-cat >/dev/null 2>&1; then
+    exec systemd-cat -t hyprgreet-session -- "$@"
+fi
+exec "$@" >/dev/null 2>&1

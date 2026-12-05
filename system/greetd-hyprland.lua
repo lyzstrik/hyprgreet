@@ -1,5 +1,12 @@
 -- Minimal dedicated Hyprland Lua config used by greetd for hyprgreet --greeter.
--- Provides native monitor scaling and live keyboard layout switching via hyprctl.
+-- Matches laptop panel mode/scale and disables all logos/splashes/wallpapers.
+
+hl.monitor({
+    output   = "eDP-1",
+    mode     = "preferred",
+    position = "0x0",
+    scale    = 1.33,
+})
 
 hl.monitor({
     output   = "",
@@ -24,10 +31,12 @@ hl.config({
         no_update_news  = true,
     },
     misc = {
-        force_default_wallpaper  = 0,
-        disable_hyprland_logo    = true,
-        disable_splash_rendering = true,
-        background_color         = 0x1e1f22,
+        force_default_wallpaper    = 0,
+        disable_hyprland_logo      = true,
+        disable_splash_rendering   = true,
+        disable_watchdog_warning   = true,
+        disable_scale_notification = true,
+        background_color           = 0x1e1f22,
     },
     animations = {
         enabled = false,

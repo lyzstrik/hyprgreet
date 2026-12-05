@@ -10,12 +10,22 @@ pub struct SessionEntry {
 }
 
 impl SessionEntry {
-    pub fn command_args(&self) -> Vec<String> {
+    pub fn raw_command_args(&self) -> Vec<String> {
         let tokens = shell_split(&self.exec);
         tokens
             .into_iter()
             .filter(|t| !matches!(t.as_str(), "%f" | "%F" | "%u" | "%U" | "%i" | "%c" | "%k"))
             .collect()
+    }
+
+    pub fn command_args(&self) -> Vec<String> {
+        let mut args = Vec::new();
+        let wrapper = Path::new("/usr/lib/hyprgreet/session-wrapper");
+        if wrapper.is_file() {
+            args.push(wrapper.to_string_lossy().into_owned());
+        }
+        args.extend(self.raw_command_args());
+        args
     }
 
     pub fn session_env(&self) -> Vec<String> {
@@ -248,7 +258,7 @@ mod tests {
             is_wayland: true,
         };
         assert_eq!(
-            s.command_args(),
+            s.raw_command_args(),
             vec!["uwsm", "start", "--", "hyprland.desktop"]
         );
     }
