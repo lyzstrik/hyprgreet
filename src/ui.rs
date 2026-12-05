@@ -52,7 +52,8 @@ struct SharedUi {
     avatar_ring: gtk4::Box,
     avatar_container: gtk4::Box,
     fp_badge: gtk4::Box,
-    fp_icon: gtk4::Image,
+    fp_icon_area: gtk4::DrawingArea,
+    fp_icon_pb: Rc<RefCell<Option<gtk4::gdk_pixbuf::Pixbuf>>>,
     pw_row: gtk4::Box,
     pw_entry: gtk4::PasswordEntry,
     auth_stack: gtk4::Stack,
@@ -166,9 +167,9 @@ impl SharedUi {
     }
 
     fn set_fp_icon_svg(&self, ok: bool, color: &str) {
-        if let Some(tex) = make_svg_texture(if ok { check_svg(color) } else { fingerprint_svg(color) }) {
-            self.fp_icon.set_paintable(Some(&tex));
-        }
+        let svg = if ok { check_svg(color) } else { fingerprint_svg(color) };
+        *self.fp_icon_pb.borrow_mut() = render_svg_pixbuf(&svg, 112);
+        self.fp_icon_area.queue_draw();
     }
 
     fn switch_to_fingerprint(self: &Rc<Self>) {
@@ -545,32 +546,47 @@ fn build_primary_content(
         None
     };
 
-    // Auth stack: Fingerprint (default) vs Password
+    // Auth stack: Fingerprint (default) vs Password with smooth horizontal drawer slide
     let auth_stack = gtk4::Stack::new();
-    auth_stack.set_transition_type(gtk4::StackTransitionType::Crossfade);
-    auth_stack.set_transition_duration(140);
+    auth_stack.set_transition_type(gtk4::StackTransitionType::SlideLeftRight);
+    auth_stack.set_transition_duration(200);
     auth_stack.set_halign(gtk4::Align::Center);
-    auth_stack.set_vhomogeneous(false);
+    auth_stack.set_vhomogeneous(true);
 
     // Fingerprint page
     let fp_box = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
     fp_box.set_halign(gtk4::Align::Center);
+    fp_box.set_valign(gtk4::Align::Center);
     let fp_badge = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
     fp_badge.add_css_class("fp-badge");
     fp_badge.set_halign(gtk4::Align::Center);
     fp_badge.set_valign(gtk4::Align::Center);
     fp_badge.set_size_request(56, 56);
 
-    let fp_icon = gtk4::Image::new();
-    fp_icon.set_pixel_size(26);
-    fp_icon.set_halign(gtk4::Align::Center);
-    fp_icon.set_valign(gtk4::Align::Center);
-    fp_icon.set_hexpand(true);
-    fp_icon.set_vexpand(true);
-    if let Some(tex) = make_svg_texture(fingerprint_svg(&theme.blue)) {
-        fp_icon.set_paintable(Some(&tex));
-    }
-    fp_badge.append(&fp_icon);
+    let fp_icon_pb: Rc<RefCell<Option<gtk4::gdk_pixbuf::Pixbuf>>> =
+        Rc::new(RefCell::new(render_svg_pixbuf(&fingerprint_svg(&theme.blue), 112)));
+    let fp_icon_area = gtk4::DrawingArea::new();
+    fp_icon_area.set_content_width(28);
+    fp_icon_area.set_content_height(28);
+    fp_icon_area.set_halign(gtk4::Align::Center);
+    fp_icon_area.set_valign(gtk4::Align::Center);
+    fp_icon_area.set_hexpand(true);
+    fp_icon_area.set_vexpand(true);
+    let pb_draw = Rc::clone(&fp_icon_pb);
+    fp_icon_area.set_draw_func(move |_, cr, width, height| {
+        if let Some(ref pb) = *pb_draw.borrow() {
+            let wf = width as f64;
+            let hf = height as f64;
+            let size = wf.min(hf);
+            let ox = (wf - size) / 2.0;
+            let oy = (hf - size) / 2.0;
+            cr.translate(ox, oy);
+            cr.scale(size / pb.width() as f64, size / pb.height() as f64);
+            cr.set_source_pixbuf(pb, 0.0, 0.0);
+            let _ = cr.paint();
+        }
+    });
+    fp_badge.append(&fp_icon_area);
     fp_box.append(&fp_badge);
     auth_stack.add_named(&fp_box, Some("fingerprint"));
 
@@ -578,6 +594,7 @@ fn build_primary_content(
     let pw_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
     pw_row.add_css_class("pw-row");
     pw_row.set_halign(gtk4::Align::Center);
+    pw_row.set_valign(gtk4::Align::Center);
 
     let pw_entry = gtk4::PasswordEntry::new();
     pw_entry.add_css_class("pw-entry");
@@ -641,7 +658,8 @@ fn build_primary_content(
         avatar_ring,
         avatar_container,
         fp_badge,
-        fp_icon,
+        fp_icon_area,
+        fp_icon_pb,
         pw_row,
         pw_entry,
         auth_stack,
@@ -1119,19 +1137,22 @@ fn poll_lock_events(ui: Rc<SharedUi>, rx: Receiver<LockMsg>) {
     });
 }
 
-fn make_svg_texture(svg: String) -> Option<gdk::Texture> {
-    let bytes = glib::Bytes::from_owned(svg.into_bytes());
-    gdk::Texture::from_bytes(&bytes).ok()
+fn render_svg_pixbuf(svg: &str, px: i32) -> Option<gtk4::gdk_pixbuf::Pixbuf> {
+    let loader = gtk4::gdk_pixbuf::PixbufLoader::with_mime_type("image/svg+xml").ok()?;
+    loader.set_size(px, px);
+    loader.write(svg.as_bytes()).ok()?;
+    loader.close().ok()?;
+    loader.pixbuf()
 }
 
 fn fingerprint_svg(color: &str) -> String {
     format!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="{color}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 10a2 2 0 0 0-2 2c0 1.02-.1 2.51-.26 4"/><path d="M14 13.12c0 2.38 0 6.38-1 8.88"/><path d="M17.29 21.02c.12-.6.43-2.3.5-3.02"/><path d="M2 12a10 10 0 0 1 18-6"/><path d="M2 16h.01"/><path d="M21.8 16c.2-2 .131-5.354 0-6"/><path d="M5 19.5C5.5 18 6 15 6 12a6 6 0 0 1 .34-2"/><path d="M8.65 22c.21-.66.45-1.32.57-2"/><path d="M9 6.8a6 6 0 0 1 9 5.2v2"/></svg>"##
+        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="112" height="112" fill="none" stroke="{color}" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 10a2 2 0 0 0-2 2c0 1.02-.1 2.51-.26 4"/><path d="M14 13.12c0 2.38 0 6.38-1 8.88"/><path d="M17.29 21.02c.12-.6.43-2.3.5-3.02"/><path d="M2 12a10 10 0 0 1 18-6"/><path d="M2 16h.01"/><path d="M21.8 16c.2-2 .131-5.354 0-6"/><path d="M5 19.5C5.5 18 6 15 6 12a6 6 0 0 1 .34-2"/><path d="M8.65 22c.21-.66.45-1.32.57-2"/><path d="M9 6.8a6 6 0 0 1 9 5.2v2"/></svg>"##
     )
 }
 
 fn check_svg(color: &str) -> String {
     format!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="{color}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>"##
+        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="112" height="112" fill="none" stroke="{color}" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>"##
     )
 }
