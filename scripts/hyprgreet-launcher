@@ -2,4 +2,4 @@
 export GDK_BACKEND="wayland"
 export GTK_THEME="adw-gtk3-dark"
 export XCURSOR_SIZE="24"
-exec dbus-run-session Hyprland --config /usr/lib/hyprgreet/greetd-hyprland.lua
+exec dbus-run-session start-hyprland -- --config /usr/lib/hyprgreet/greetd-hyprland.lua
