@@ -99,6 +99,59 @@ window.hyprgreet-root {{
     font-family: "{font}", "JetBrainsMono Nerd Font", monospace;
 }}
 
+window.hyprgreet-splash {{
+    background-color: transparent;
+    color: {fg};
+    font-family: "{font}", "JetBrainsMono Nerd Font", monospace;
+}}
+
+.splash-curtain {{
+    opacity: 1;
+    transition: opacity 360ms cubic-bezier(0.22, 1, 0.36, 1);
+}}
+
+.splash-curtain.splash-fading {{
+    opacity: 0;
+}}
+
+.splash-fallback-bg {{
+    background-color: {bg};
+}}
+
+.splash-title {{
+    font-size: 20px;
+    font-weight: 600;
+    color: {fg};
+    margin-top: 18px;
+    margin-bottom: 18px;
+    letter-spacing: 0.2px;
+}}
+
+.splash-bar-frame {{
+    background-color: rgba({surf_r}, {surf_g}, {surf_b}, 0.9);
+    border: 1.5px solid rgba(255, 255, 255, 0.14);
+    border-radius: 3px;
+    padding: 4px;
+}}
+
+.splash-seg {{
+    background-color: rgba({bg_r}, {bg_g}, {bg_b}, 0.72);
+    border-radius: 1px;
+    transition: background-color 80ms linear;
+}}
+
+.splash-seg.seg-hi {{
+    background-color: {blue};
+}}
+
+.splash-seg.seg-mid {{
+    background-color: rgba({blue_r}, {blue_g}, {blue_b}, 0.55);
+}}
+
+.splash-seg.seg-ok {{
+    background-color: {green};
+}}
+
 .bg-scrim {{
     background: linear-gradient(
         180deg,

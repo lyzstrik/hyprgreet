@@ -4,6 +4,7 @@ mod keyboard;
 mod pam;
 mod session_lock;
 mod sessions;
+mod splash;
 mod theme;
 mod ui;
 
@@ -14,18 +15,28 @@ use std::process::ExitCode;
 use session_lock::SessionLock;
 use ui::{build_app_ui, AppMode};
 
-fn parse_mode() -> Result<AppMode, ExitCode> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RunKind {
+    Ui(AppMode),
+    Splash { demo: bool },
+}
+
+fn parse_mode() -> Result<RunKind, ExitCode> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(|s| s.as_str()) {
-        Some("--greeter") => Ok(AppMode::Greeter),
-        Some("--lock") => Ok(AppMode::Lock),
-        Some("--preview") => Ok(AppMode::Preview),
+        Some("--greeter") => Ok(RunKind::Ui(AppMode::Greeter)),
+        Some("--lock") => Ok(RunKind::Ui(AppMode::Lock)),
+        Some("--preview") => Ok(RunKind::Ui(AppMode::Preview)),
+        Some("--splash") => Ok(RunKind::Splash { demo: false }),
+        Some("--splash-preview") => Ok(RunKind::Splash { demo: true }),
         Some("-h") | Some("--help") => {
             println!(
                 "hyprgreet — unified GTK4 Wayland greeter & lockscreen\n\n\
-                 USAGE:\n  hyprgreet --greeter    Run as a greetd Wayland greeter\n  \
-                 hyprgreet --lock       Lock active Wayland session (ext-session-lock-v1)\n  \
-                 hyprgreet --preview    Open non-locking UI preview window"
+                 USAGE:\n  hyprgreet --greeter         Run as a greetd Wayland greeter\n  \
+                 hyprgreet --lock            Lock active Wayland session (ext-session-lock-v1)\n  \
+                 hyprgreet --splash          Seamless post-login welcome overlay until desktop is ready\n  \
+                 hyprgreet --splash-preview  Preview the post-login welcome transition\n  \
+                 hyprgreet --preview         Open non-locking UI preview window"
             );
             Err(ExitCode::SUCCESS)
         }
@@ -35,9 +46,9 @@ fn parse_mode() -> Result<AppMode, ExitCode> {
         }
         None => {
             if std::env::var_os("GREETD_SOCK").is_some() {
-                Ok(AppMode::Greeter)
+                Ok(RunKind::Ui(AppMode::Greeter))
             } else {
-                Ok(AppMode::Lock)
+                Ok(RunKind::Ui(AppMode::Lock))
             }
         }
     }
@@ -50,15 +61,16 @@ fn main() -> ExitCode {
         libc::setlocale(libc::LC_TIME, empty.as_ptr());
     }
 
-    let mode = match parse_mode() {
-        Ok(m) => m,
+    let kind = match parse_mode() {
+        Ok(k) => k,
         Err(code) => return code,
     };
 
-    let app_id = match mode {
-        AppMode::Greeter => "dev.lyzstrik.hyprgreet.greeter",
-        AppMode::Lock => "dev.lyzstrik.hyprgreet.lock",
-        AppMode::Preview => "dev.lyzstrik.hyprgreet.preview",
+    let app_id = match kind {
+        RunKind::Ui(AppMode::Greeter) => "dev.lyzstrik.hyprgreet.greeter",
+        RunKind::Ui(AppMode::Lock) => "dev.lyzstrik.hyprgreet.lock",
+        RunKind::Ui(AppMode::Preview) => "dev.lyzstrik.hyprgreet.preview",
+        RunKind::Splash { .. } => "dev.lyzstrik.hyprgreet.splash",
     };
 
     let app = gtk4::Application::builder()
@@ -66,18 +78,23 @@ fn main() -> ExitCode {
         .flags(ApplicationFlags::NON_UNIQUE)
         .build();
 
-    app.connect_activate(move |app| {
-        let lock_opt = if mode == AppMode::Lock {
-            if !SessionLock::is_supported() {
-                eprintln!("hyprgreet: compositor does not support ext-session-lock-v1");
-                app.quit();
-                return;
-            }
-            Some(SessionLock::new())
-        } else {
-            None
-        };
-        build_app_ui(app, mode, lock_opt);
+    app.connect_activate(move |app| match kind {
+        RunKind::Splash { demo } => {
+            splash::build_splash_ui(app, demo);
+        }
+        RunKind::Ui(mode) => {
+            let lock_opt = if mode == AppMode::Lock {
+                if !SessionLock::is_supported() {
+                    eprintln!("hyprgreet: compositor does not support ext-session-lock-v1");
+                    app.quit();
+                    return;
+                }
+                Some(SessionLock::new())
+            } else {
+                None
+            };
+            build_app_ui(app, mode, lock_opt);
+        }
     });
 
     let code = app.run_with_args::<&str>(&[]);
