@@ -21,16 +21,10 @@ seg_green_img = Image("seg-green.png");
 seg_green_m   = Image("seg-green-mid.png");
 seg_dim_img   = Image("seg-dim.png");
 
-boot_mode = Plymouth.GetMode();
-is_power_transition = (boot_mode == "shutdown" || boot_mode == "reboot" || boot_mode == "suspend");
-
 lock_sprite = Sprite(lock_idle_img);
 lock_sprite.SetX(cx - Math.Int(lock_idle_img.GetWidth() / 2));
 lock_sprite.SetY(cy - 116);
 lock_sprite.SetZ(10);
-if (is_power_transition) {
-    lock_sprite.SetOpacity(0);
-}
 
 box_sprite = Sprite(box_idle_img);
 box_sprite.SetX(cx - Math.Int(box_idle_img.GetWidth() / 2));
@@ -186,14 +180,16 @@ fun display_normal_callback() {
     mode = Plymouth.GetMode();
     if (mode == "reboot") {
         disk_unlocked = 0;
-        lock_sprite.SetOpacity(0);
-        set_prompt_text("Rebooting...", 0.820, 0.835, 0.859);
-        set_sub_text("");
+        lock_sprite.SetOpacity(1);
+        lock_sprite.SetImage(lock_idle_img);
+        set_prompt_text("Locking disk...", 0.424, 0.612, 0.902);
+        set_sub_text("Rebooting...");
     } else if (mode == "shutdown" || mode == "suspend") {
         disk_unlocked = 0;
-        lock_sprite.SetOpacity(0);
-        set_prompt_text("Shutting down...", 0.820, 0.835, 0.859);
-        set_sub_text("");
+        lock_sprite.SetOpacity(1);
+        lock_sprite.SetImage(lock_idle_img);
+        set_prompt_text("Locking disk...", 0.424, 0.612, 0.902);
+        set_sub_text("Shutting down...");
     } else if (disk_unlocked) {
         lock_sprite.SetOpacity(1);
         lock_sprite.SetImage(lock_ok_img);
