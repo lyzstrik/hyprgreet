@@ -251,6 +251,8 @@ window.hyprgreet-root {{
     letter-spacing: 3px;
 }}
 
+.pw-entry.pw-revealed > text,
+.pw-entry.pw-revealed > text:focus,
 .pw-entry > text > placeholder {{
     letter-spacing: 0px;
 }}

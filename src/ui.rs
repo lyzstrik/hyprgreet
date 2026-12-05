@@ -607,6 +607,17 @@ fn build_primary_content(
     pw_entry.set_show_peek_icon(true);
     pw_entry.set_placeholder_text(Some("Password"));
     pw_entry.set_hexpand(true);
+    if let Some(inner_text) = pw_entry.first_child() {
+        let entry_c = pw_entry.clone();
+        inner_text.connect_notify_local(Some("visibility"), move |w, _| {
+            let revealed: bool = w.property("visibility");
+            if revealed {
+                entry_c.add_css_class("pw-revealed");
+            } else {
+                entry_c.remove_css_class("pw-revealed");
+            }
+        });
+    }
 
     let pw_submit = gtk4::Button::with_label("→");
     pw_submit.add_css_class("pw-submit");
