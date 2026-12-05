@@ -309,9 +309,10 @@ menubutton > button:focus-visible {{
 }}
 
 .method-thumb {{
-    min-width: 136px;
-    min-height: 34px;
+    min-width: 132px;
+    min-height: 32px;
     padding: 0;
+    margin: 0;
     border-radius: 9999px;
     background-color: rgba({blue_r}, {blue_g}, {blue_b}, 0.22);
     border: 1px solid rgba({blue_r}, {blue_g}, {blue_b}, 0.45);
@@ -320,17 +321,18 @@ menubutton > button:focus-visible {{
 }}
 
 .method-thumb.pos-right {{
-    transform: translateX(140px);
+    transform: translateX(134px);
 }}
 
 .method-btn {{
-    min-width: 136px;
+    min-width: 134px;
     min-height: 34px;
     background: transparent;
     background-image: none;
-    border: 1px solid transparent;
+    border: none;
     border-radius: 9999px;
     padding: 0;
+    margin: 0;
     color: {fg_muted};
     font-size: 12.5px;
     font-weight: 500;

@@ -637,23 +637,25 @@ fn build_primary_content(
     method_thumb.set_valign(gtk4::Align::Fill);
     method_thumb.set_can_target(false);
 
-    let btn_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 4);
+    let btn_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
     btn_row.set_homogeneous(true);
 
     let btn_fp = gtk4::Button::with_label("󰈷  Fingerprint");
     btn_fp.add_css_class("method-btn");
     btn_fp.add_css_class("active");
+    btn_fp.set_size_request(134, 34);
 
     let btn_pw = gtk4::Button::with_label("󰌋  Password");
     btn_pw.add_css_class("method-btn");
+    btn_pw.set_size_request(134, 34);
 
     btn_row.append(&btn_fp);
     btn_row.append(&btn_pw);
 
     let track = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
-    track.set_size_request(276, 34);
+    track.set_size_request(268, 34);
     track.append(&method_thumb);
-    btn_row.set_size_request(276, 34);
+    btn_row.set_size_request(268, 34);
 
     switcher_overlay.set_child(Some(&track));
     switcher_overlay.add_overlay(&btn_row);
