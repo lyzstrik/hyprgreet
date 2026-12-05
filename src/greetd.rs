@@ -316,7 +316,8 @@ fn drive_create_session(
     want_pw: &Arc<AtomicBool>,
     pending_pw: &Arc<Mutex<Option<String>>>,
 ) -> SessionState {
-    for attempt in 0..2 {
+    let mut sent_fp_ready = false;
+    for attempt in 0..64 {
         if stream.is_none() {
             match UnixStream::connect(sock_path) {
                 Ok(c) => *stream = Some(c),
@@ -335,20 +336,31 @@ fn drive_create_session(
                 username: username.to_string(),
             },
             fp_mode,
+            &mut sent_fp_ready,
             event_tx,
         );
 
         match outcome {
             AuthOutcome::Authenticated => return SessionState::Authenticated,
-            AuthOutcome::WaitingSecret(prompt) => {
+            AuthOutcome::WaitingSecret {
+                prompt,
+                had_fp_mismatch,
+            } => {
                 if let Some(pw) = pending_pw.lock().unwrap().take() {
                     return submit_secret(stream, pw, event_tx, pending_pw);
+                }
+                // Idle fingerprint timeout with zero finger mismatches and user still in
+                // Fingerprint mode: silently recycle the PAM session so the sensor stays
+                // ready forever without showing any timeout warning!
+                if fp_mode && !had_fp_mismatch && !want_pw.load(Ordering::SeqCst) {
+                    let _ = roundtrip(conn, &Request::CancelSession);
+                    continue;
                 }
                 let _ = event_tx.send(GreetdEvent::NeedPassword(prompt));
                 return SessionState::WaitingSecret;
             }
-            AuthOutcome::SessionAlreadyActive if attempt == 0 => {
-                // Defensive recovery: explicitly cancel stale session on greetd and retry once
+            AuthOutcome::SessionAlreadyActive if attempt < 63 => {
+                // Defensive recovery: explicitly cancel stale session on greetd and retry
                 let _ = roundtrip(conn, &Request::CancelSession);
                 continue;
             }
@@ -392,16 +404,18 @@ fn submit_secret(
         return SessionState::Idle;
     };
 
+    let mut dummy_ready = true;
     match drive_auth_loop(
         conn,
         Request::PostAuthMessageResponse {
             response: Some(password),
         },
         false,
+        &mut dummy_ready,
         event_tx,
     ) {
         AuthOutcome::Authenticated => SessionState::Authenticated,
-        AuthOutcome::WaitingSecret(prompt) => {
+        AuthOutcome::WaitingSecret { prompt, .. } => {
             if let Some(pw) = pending_pw.lock().unwrap().take() {
                 return submit_secret(stream, pw, event_tx, pending_pw);
             }
@@ -432,7 +446,10 @@ fn submit_secret(
 
 enum AuthOutcome {
     Authenticated,
-    WaitingSecret(String),
+    WaitingSecret {
+        prompt: String,
+        had_fp_mismatch: bool,
+    },
     SessionAlreadyActive,
     Cancelled,
     Failed(String),
@@ -443,10 +460,11 @@ fn drive_auth_loop(
     conn: &mut UnixStream,
     initial_req: Request,
     fp_mode: bool,
+    sent_fp_ready: &mut bool,
     event_tx: &Sender<GreetdEvent>,
 ) -> AuthOutcome {
     let mut next_req = Some(initial_req);
-    let mut sent_fp_ready = false;
+    let mut had_fp_mismatch = false;
 
     while let Some(req) = next_req.take() {
         match roundtrip(conn, &req) {
@@ -480,27 +498,39 @@ fn drive_auth_loop(
             }) => match auth_message_type.as_str() {
                 "secret" | "visible" => {
                     let prompt = auth_message.trim().to_string();
-                    return AuthOutcome::WaitingSecret(prompt);
+                    return AuthOutcome::WaitingSecret {
+                        prompt,
+                        had_fp_mismatch,
+                    };
                 }
-                "info" => {
-                    let cleaned = auth_message.trim().to_string();
-                    if fp_mode && !sent_fp_ready {
-                        sent_fp_ready = true;
+                "info" | "error" => {
+                    let raw = auth_message.trim();
+                    let lower = raw.to_lowercase();
+                    // Quietly ignore idle fingerprint timeout message; drive_create_session
+                    // will silently re-arm the sensor unless the user had failed finger scans.
+                    if fp_mode && lower.contains("timed out") {
+                        next_req = Some(Request::PostAuthMessageResponse { response: None });
+                        continue;
+                    }
+                    if lower.contains("failed to match")
+                        || lower.contains("not match")
+                        || lower.contains("too short")
+                        || lower.contains("center")
+                        || lower.contains("retry")
+                    {
+                        had_fp_mismatch = true;
+                    }
+                    let cleaned = simplify_pam_msg(raw);
+                    if fp_mode && !*sent_fp_ready && auth_message_type == "info" {
+                        *sent_fp_ready = true;
                         let _ = event_tx.send(GreetdEvent::FingerprintReady(
                             if cleaned.is_empty() {
                                 "Touch the sensor".to_string()
                             } else {
-                                simplify_pam_msg(&cleaned)
+                                cleaned
                             },
                         ));
                     } else if !cleaned.is_empty() {
-                        let _ = event_tx.send(GreetdEvent::Info(simplify_pam_msg(&cleaned)));
-                    }
-                    next_req = Some(Request::PostAuthMessageResponse { response: None });
-                }
-                "error" => {
-                    let cleaned = simplify_pam_msg(auth_message.trim());
-                    if !cleaned.is_empty() {
                         let _ = event_tx.send(GreetdEvent::Info(cleaned));
                     }
                     next_req = Some(Request::PostAuthMessageResponse { response: None });
@@ -599,7 +629,8 @@ mod tests {
         let server = thread::spawn(move || {
             let (mut conn, _) = listener.accept().unwrap();
 
-            // 1. Fingerprint session times out and falls through to pam_unix secret prompt
+            // 1. Idle fingerprint session times out (no mismatch) -> client MUST silently
+            // send cancel_session and re-arm create_session without emitting NeedPassword!
             let req = read_req(&mut conn);
             assert_eq!(req["type"], "create_session");
             write_resp(
@@ -616,12 +647,22 @@ mod tests {
                 &mut conn,
                 serde_json::json!({
                     "type": "auth_message",
+                    "auth_message_type": "error",
+                    "auth_message": "Verification timed out"
+                }),
+            );
+            let req = read_req(&mut conn);
+            assert_eq!(req["type"], "post_auth_message_response");
+            write_resp(
+                &mut conn,
+                serde_json::json!({
+                    "type": "auth_message",
                     "auth_message_type": "secret",
                     "auth_message": "Password:"
                 }),
             );
 
-            // 2. User switches back to Fingerprint -> MUST receive cancel_session before create_session!
+            // Client silently recycles via cancel_session -> create_session -> finger succeeds!
             let req = read_req(&mut conn);
             assert_eq!(req["type"], "cancel_session");
             write_resp(&mut conn, serde_json::json!({ "type": "success" }));
@@ -639,13 +680,7 @@ mod tests {
             rx.recv_timeout(Duration::from_secs(2)).unwrap(),
             GreetdEvent::FingerprintReady("Touch the sensor".into())
         );
-        assert_eq!(
-            rx.recv_timeout(Duration::from_secs(2)).unwrap(),
-            GreetdEvent::NeedPassword("Password:".into())
-        );
-
-        // Now switch back to fingerprint — must cancel cleanly and succeed!
-        client.start_fingerprint("lyzi");
+        // Next event is Authenticated directly — NO spurious NeedPassword or timeout error!
         assert_eq!(
             rx.recv_timeout(Duration::from_secs(2)).unwrap(),
             GreetdEvent::Authenticated

@@ -16,12 +16,11 @@ if ! command -v plymouth-set-default-theme >/dev/null 2>&1; then
 fi
 
 echo "[*] Installing hyprgreet Plymouth theme..."
+rm -rf /usr/share/plymouth/themes/hyprgreet
 install -d /usr/share/plymouth/themes/hyprgreet
-install -Dm644 "$THEME_SRC/hyprgreet.plymouth" /usr/share/plymouth/themes/hyprgreet/hyprgreet.plymouth
-install -Dm644 "$THEME_SRC/hyprgreet.script"   /usr/share/plymouth/themes/hyprgreet/hyprgreet.script
-install -Dm644 "$THEME_SRC/lock.png"           /usr/share/plymouth/themes/hyprgreet/lock.png
-install -Dm644 "$THEME_SRC/box.png"            /usr/share/plymouth/themes/hyprgreet/box.png
-install -Dm644 "$THEME_SRC/dot.png"            /usr/share/plymouth/themes/hyprgreet/dot.png
+for f in "$THEME_SRC"/*; do
+    install -Dm644 "$f" "/usr/share/plymouth/themes/hyprgreet/$(basename "$f")"
+done
 
 # Back up /etc/mkinitcpio.conf once
 if [ ! -f /etc/mkinitcpio.conf.hyprgreet.bak ]; then

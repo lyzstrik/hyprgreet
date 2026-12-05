@@ -45,12 +45,11 @@ chown -R greeter:greeter /etc/greetd 2>/dev/null || true
 
 # Plymouth theme (if plymouth directory exists or after installing plymouth)
 if [ -d /usr/share/plymouth/themes ]; then
+    rm -rf /usr/share/plymouth/themes/hyprgreet
     install -d /usr/share/plymouth/themes/hyprgreet
-    install -Dm644 "$SCRIPT_DIR/plymouth/hyprgreet/hyprgreet.plymouth" /usr/share/plymouth/themes/hyprgreet/hyprgreet.plymouth
-    install -Dm644 "$SCRIPT_DIR/plymouth/hyprgreet/hyprgreet.script" /usr/share/plymouth/themes/hyprgreet/hyprgreet.script
-    install -Dm644 "$SCRIPT_DIR/plymouth/hyprgreet/lock.png" /usr/share/plymouth/themes/hyprgreet/lock.png
-    install -Dm644 "$SCRIPT_DIR/plymouth/hyprgreet/box.png" /usr/share/plymouth/themes/hyprgreet/box.png
-    install -Dm644 "$SCRIPT_DIR/plymouth/hyprgreet/dot.png" /usr/share/plymouth/themes/hyprgreet/dot.png
+    for f in "$SCRIPT_DIR"/plymouth/hyprgreet/*; do
+        install -Dm644 "$f" "/usr/share/plymouth/themes/hyprgreet/$(basename "$f")"
+    done
 fi
 
 echo "hyprgreet installed successfully."

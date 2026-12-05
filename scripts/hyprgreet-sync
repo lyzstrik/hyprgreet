@@ -34,8 +34,14 @@ if [ -f "$AVATAR_SRC" ]; then
     mv -f "$CACHE_DIR/avatar.png.tmp" "$CACHE_DIR/avatar.png"
 fi
 
-# 3. Current wallpaper (explicit arg -> awww query -> swww query -> hypr wallpaper dir)
+# 3. Current wallpaper (explicit arg -> wayle -> awww -> swww -> hypr wallpaper dir)
 WALL_PATH="$WALL_ARG"
+if [ -z "$WALL_PATH" ] && command -v wayle >/dev/null 2>&1; then
+    WAYLE_WALL=$(wayle wallpaper info 2>/dev/null | sed -n 's/^Current:[[:space:]]*//p' | head -n1 || true)
+    if [ -n "$WAYLE_WALL" ] && [ "$WAYLE_WALL" != "(none)" ] && [ -f "$WAYLE_WALL" ]; then
+        WALL_PATH="$WAYLE_WALL"
+    fi
+fi
 if [ -z "$WALL_PATH" ] && command -v awww >/dev/null 2>&1; then
     WALL_PATH=$(awww query 2>/dev/null | sed -n 's/.*image: //p' | head -n1 || true)
 fi

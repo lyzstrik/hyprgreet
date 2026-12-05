@@ -1,93 +1,157 @@
-// Minimal dark Plymouth theme matching wayle (#1e1f22 / #282c34 / #6c9ce6 / #d1d5db)
+// Pixel-art Plymouth LUKS & boot theme matching wayle (#1e1f22 / #282c34 / #6c9ce6 / #528b66 / #d97377)
 Window.SetBackgroundTopColor(0.118, 0.122, 0.133);
 Window.SetBackgroundBottomColor(0.118, 0.122, 0.133);
 
 screen_w = Window.GetWidth();
 screen_h = Window.GetHeight();
-cx = screen_w / 2;
-cy = screen_h / 2;
+cx = Math.Int(screen_w / 2);
+cy = Math.Int(screen_h / 2);
 
-logo_img = Image("lock.png");
-dot_img = Image("dot.png");
-box_img = Image("box.png");
+lock_idle_img = Image("lock-idle.png");
+lock_err_img  = Image("lock-err.png");
+lock_ok_img   = Image("lock-ok.png");
+box_idle_img  = Image("box-idle.png");
+box_err_img   = Image("box-err.png");
+dot_img       = Image("px-dot.png");
 
-logo_sprite = Sprite(logo_img);
-logo_sprite.SetX(cx - logo_img.GetWidth() / 2);
-logo_sprite.SetY(cy - 110);
-logo_sprite.SetZ(10);
+node_hi_img   = Image("node-hi.png");
+node_mid_img  = Image("node-mid.png");
+node_dim_img  = Image("node-dim.png");
+node_ok_img   = Image("node-ok.png");
+node_okm_img  = Image("node-ok-mid.png");
 
-box_sprite = Sprite(box_img);
-box_sprite.SetX(cx - box_img.GetWidth() / 2);
-box_sprite.SetY(cy + 14);
+lock_sprite = Sprite(lock_idle_img);
+lock_sprite.SetX(cx - Math.Int(lock_idle_img.GetWidth() / 2));
+lock_sprite.SetY(cy - 128);
+lock_sprite.SetZ(10);
+
+box_sprite = Sprite(box_idle_img);
+box_sprite.SetX(cx - Math.Int(box_idle_img.GetWidth() / 2));
+box_sprite.SetY(cy + 8);
 box_sprite.SetZ(10);
 box_sprite.SetOpacity(0);
 
 prompt_sprite = Sprite();
 prompt_sprite.SetZ(15);
 
-msg_sprite = Sprite();
-msg_sprite.SetZ(15);
+sub_sprite = Sprite();
+sub_sprite.SetZ(15);
 
+kb_img = Image.Text("[ KB: QWERTY (US) ]", 0.545, 0.573, 0.647, 1, "JetBrainsMono Nerd Font 10");
+kb_sprite = Sprite(kb_img);
+kb_sprite.SetX(cx - Math.Int(kb_img.GetWidth() / 2));
+kb_sprite.SetY(screen_h - 56);
+kb_sprite.SetZ(15);
+kb_sprite.SetOpacity(0);
+
+caps_img = Image.Text("! CAPS LOCK ON !", 0.851, 0.678, 0.424, 1, "JetBrainsMono Nerd Font Bold 10");
+caps_sprite = Sprite(caps_img);
+caps_sprite.SetX(cx - Math.Int(caps_img.GetWidth() / 2));
+caps_sprite.SetY(screen_h - 82);
+caps_sprite.SetZ(15);
+caps_sprite.SetOpacity(0);
+
+// Password pixel-square bullets
 bullets = [];
-max_bullets = 24;
+max_bullets = 22;
 for (i = 0; i < max_bullets; i++) {
     bullets[i] = Sprite(dot_img);
     bullets[i].SetZ(20);
     bullets[i].SetOpacity(0);
 }
 
-// Subtle pulsing progress bar for non-password boot phases
-bar_sprites = [];
-bar_count = 5;
-for (i = 0; i < bar_count; i++) {
-    bar_sprites[i] = Sprite(dot_img);
-    bar_sprites[i].SetX(cx - ((bar_count - 1) * 18) / 2 + i * 18 - dot_img.GetWidth() / 2);
-    bar_sprites[i].SetY(cy + 32);
-    bar_sprites[i].SetZ(12);
-    bar_sprites[i].SetOpacity(0.25);
+// 12-block pixel-art circular spinner (precomputed integer circle offsets, radius = 28px)
+ring_count = 12;
+ring_dx = [  0,  14,  24,  28,  24,  14,   0, -14, -24, -28, -24, -14 ];
+ring_dy = [-28, -24, -14,   0,  14,  24,  28,  24,  14,   0, -14, -24 ];
+ring_sprites = [];
+ring_cy = cy + 36;
+half_node = Math.Int(node_dim_img.GetWidth() / 2);
+
+for (i = 0; i < ring_count; i++) {
+    ring_sprites[i] = Sprite(node_dim_img);
+    ring_sprites[i].SetX(cx + ring_dx[i] - half_node);
+    ring_sprites[i].SetY(ring_cy + ring_dy[i] - half_node);
+    ring_sprites[i].SetZ(14);
+    ring_sprites[i].SetOpacity(0);
 }
 
 tick = 0;
 in_password = 0;
+pw_attempts = 0;
+last_bullets = -1;
+disk_unlocked = 0;
 
-fun set_bar_visible(vis) {
-    for (i = 0; i < bar_count; i++) {
+fun set_prompt_text(txt, r, g, b) {
+    p_img = Image.Text(txt, r, g, b, 1, "JetBrainsMono Nerd Font Bold 12");
+    prompt_sprite.SetImage(p_img);
+    prompt_sprite.SetX(cx - Math.Int(p_img.GetWidth() / 2));
+    prompt_sprite.SetY(cy - 30);
+    prompt_sprite.SetOpacity(1);
+}
+
+fun set_sub_text(txt, r, g, b) {
+    if (txt == "") {
+        sub_sprite.SetOpacity(0);
+    } else {
+        s_img = Image.Text(txt, r, g, b, 1, "JetBrainsMono Nerd Font 10");
+        sub_sprite.SetImage(s_img);
+        sub_sprite.SetX(cx - Math.Int(s_img.GetWidth() / 2));
+        sub_sprite.SetY(cy + 84);
+        sub_sprite.SetOpacity(0.92);
+    }
+}
+
+fun set_ring_visible(vis) {
+    for (i = 0; i < ring_count; i++) {
         if (vis) {
-            bar_sprites[i].SetOpacity(0.35);
+            ring_sprites[i].SetOpacity(1);
         } else {
-            bar_sprites[i].SetOpacity(0);
+            ring_sprites[i].SetOpacity(0);
         }
     }
 }
 
-fun hide_password_ui() {
-    in_password = 0;
-    box_sprite.SetOpacity(0);
-    prompt_sprite.SetOpacity(0);
+fun hide_bullets() {
     for (i = 0; i < max_bullets; i++) {
         bullets[i].SetOpacity(0);
     }
-    set_bar_visible(1);
 }
 
 fun display_password_callback(prompt, num_bullets) {
-    in_password = 1;
-    set_bar_visible(0);
+    if (!in_password) {
+        pw_attempts++;
+        in_password = 1;
+    }
+    last_bullets = num_bullets;
+
+    set_ring_visible(0);
+    kb_sprite.SetOpacity(0.85);
     box_sprite.SetOpacity(1);
 
-    label_text = "Unlock disk";
-    prompt_img = Image.Text(label_text, 0.820, 0.835, 0.859, 1, "JetBrainsMono Nerd Font 12");
-    prompt_sprite.SetImage(prompt_img);
-    prompt_sprite.SetX(cx - prompt_img.GetWidth() / 2);
-    prompt_sprite.SetY(cy - 22);
-    prompt_sprite.SetOpacity(1);
+    is_err = (pw_attempts > 1 && num_bullets == 0);
+    if (is_err) {
+        lock_sprite.SetImage(lock_err_img);
+        box_sprite.SetImage(box_err_img);
+        set_prompt_text("Wrong passphrase — try again", 0.851, 0.451, 0.467);
+        set_sub_text("Press Enter after typing your LUKS passphrase", 0.545, 0.573, 0.647);
+    } else {
+        lock_sprite.SetImage(lock_idle_img);
+        box_sprite.SetImage(box_idle_img);
+        set_prompt_text("Unlock encrypted disk", 0.820, 0.835, 0.859);
+        if (num_bullets > 0) {
+            set_sub_text("Press Enter to unlock", 0.545, 0.573, 0.647);
+        } else {
+            set_sub_text("", 0, 0, 0);
+        }
+    }
 
     shown = num_bullets;
     if (shown > max_bullets) shown = max_bullets;
-    spacing = 12;
+    spacing = 13;
     total_w = shown * spacing;
-    start_x = cx - total_w / 2 + 2;
-    dot_y = cy + 14 + (box_img.GetHeight() - dot_img.GetHeight()) / 2;
+    start_x = cx - Math.Int(total_w / 2) + 2;
+    dot_y = cy + 8 + Math.Int((box_idle_img.GetHeight() - dot_img.GetHeight()) / 2);
 
     for (i = 0; i < max_bullets; i++) {
         if (i < shown) {
@@ -101,44 +165,92 @@ fun display_password_callback(prompt, num_bullets) {
 }
 
 fun display_normal_callback() {
-    hide_password_ui();
+    in_password = 0;
+    box_sprite.SetOpacity(0);
+    kb_sprite.SetOpacity(0);
+    caps_sprite.SetOpacity(0);
+    hide_bullets();
+    set_ring_visible(1);
+
+    if (disk_unlocked) {
+        lock_sprite.SetImage(lock_ok_img);
+        set_prompt_text("Disk unlocked", 0.322, 0.545, 0.400);
+        set_sub_text("Starting session…", 0.545, 0.573, 0.647);
+    } else if (pw_attempts > 0) {
+        lock_sprite.SetImage(lock_idle_img);
+        set_prompt_text("Verifying passphrase…", 0.424, 0.612, 0.902);
+        set_sub_text("Decrypting volume", 0.545, 0.573, 0.647);
+    } else {
+        lock_sprite.SetImage(lock_idle_img);
+        set_prompt_text("Starting…", 0.820, 0.835, 0.859);
+        set_sub_text("", 0, 0, 0);
+    }
+}
+
+fun root_mounted_callback() {
+    disk_unlocked = 1;
+    if (!in_password) {
+        lock_sprite.SetImage(lock_ok_img);
+        set_prompt_text("Disk unlocked", 0.322, 0.545, 0.400);
+        set_sub_text("Starting session…", 0.545, 0.573, 0.647);
+    }
 }
 
 fun message_callback(text) {
-    if (text == "") {
-        msg_sprite.SetOpacity(0);
-    } else {
-        m_img = Image.Text(text, 0.545, 0.573, 0.647, 1, "JetBrainsMono Nerd Font 10");
-        msg_sprite.SetImage(m_img);
-        msg_sprite.SetX(cx - m_img.GetWidth() / 2);
-        msg_sprite.SetY(cy + 86);
-        msg_sprite.SetOpacity(0.9);
+    if (text != "" && !in_password) {
+        set_sub_text(text, 0.545, 0.573, 0.647);
     }
 }
 
 fun refresh_callback() {
     tick++;
-    if (!in_password) {
-        active = Math.Int(tick / 10) % bar_count;
-        for (i = 0; i < bar_count; i++) {
-            if (i == active) {
-                bar_sprites[i].SetOpacity(0.95);
+    if (in_password) {
+        if (Plymouth.GetCapslockState()) {
+            caps_sprite.SetOpacity(1);
+        } else {
+            caps_sprite.SetOpacity(0);
+        }
+    } else {
+        head = Math.Int(tick / 4) % ring_count;
+        tail1 = (head + ring_count - 1) % ring_count;
+        tail2 = (head + ring_count - 2) % ring_count;
+
+        for (i = 0; i < ring_count; i++) {
+            if (disk_unlocked) {
+                if (i == head) {
+                    ring_sprites[i].SetImage(node_ok_img);
+                } else if (i == tail1 || i == tail2) {
+                    ring_sprites[i].SetImage(node_okm_img);
+                } else {
+                    ring_sprites[i].SetImage(node_dim_img);
+                }
             } else {
-                bar_sprites[i].SetOpacity(0.22);
+                if (i == head) {
+                    ring_sprites[i].SetImage(node_hi_img);
+                } else if (i == tail1 || i == tail2) {
+                    ring_sprites[i].SetImage(node_mid_img);
+                } else {
+                    ring_sprites[i].SetImage(node_dim_img);
+                }
             }
         }
     }
 }
 
 fun quit_callback() {
-    logo_sprite.SetOpacity(0);
-    hide_password_ui();
-    set_bar_visible(0);
-    msg_sprite.SetOpacity(0);
+    lock_sprite.SetOpacity(0);
+    box_sprite.SetOpacity(0);
+    prompt_sprite.SetOpacity(0);
+    sub_sprite.SetOpacity(0);
+    kb_sprite.SetOpacity(0);
+    caps_sprite.SetOpacity(0);
+    hide_bullets();
+    set_ring_visible(0);
 }
 
 Plymouth.SetDisplayPasswordFunction(display_password_callback);
 Plymouth.SetDisplayNormalFunction(display_normal_callback);
+Plymouth.SetRootMountedFunction(root_mounted_callback);
 Plymouth.SetMessageFunction(message_callback);
 Plymouth.SetRefreshFunction(refresh_callback);
 Plymouth.SetQuitFunction(quit_callback);
