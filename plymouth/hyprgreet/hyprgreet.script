@@ -141,7 +141,7 @@ fun display_password_callback(prompt, num_bullets) {
     if (is_err) {
         lock_sprite.SetImage(lock_err_img);
         box_sprite.SetImage(box_err_img);
-        set_prompt_text("Wrong passphrase — try again", 0.851, 0.451, 0.467);
+        set_prompt_text("Wrong passphrase - try again", 0.851, 0.451, 0.467);
         set_sub_text("");
     } else {
         lock_sprite.SetImage(lock_idle_img);
@@ -179,14 +179,14 @@ fun display_normal_callback() {
     if (disk_unlocked) {
         lock_sprite.SetImage(lock_ok_img);
         set_prompt_text("Disk unlocked", 0.322, 0.545, 0.400);
-        set_sub_text("Starting session…");
+        set_sub_text("Starting session...");
     } else if (pw_attempts > 0) {
         lock_sprite.SetImage(lock_idle_img);
-        set_prompt_text("Verifying passphrase…", 0.424, 0.612, 0.902);
+        set_prompt_text("Verifying passphrase...", 0.424, 0.612, 0.902);
         set_sub_text("");
     } else {
         lock_sprite.SetImage(lock_idle_img);
-        set_prompt_text("Starting…", 0.820, 0.835, 0.859);
+        set_prompt_text("Starting...", 0.820, 0.835, 0.859);
         set_sub_text("");
     }
 }
@@ -196,7 +196,7 @@ fun root_mounted_callback() {
     if (!in_password) {
         lock_sprite.SetImage(lock_ok_img);
         set_prompt_text("Disk unlocked", 0.322, 0.545, 0.400);
-        set_sub_text("Starting session…");
+        set_sub_text("Starting session...");
     }
 }
 

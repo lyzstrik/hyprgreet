@@ -108,6 +108,52 @@ window.hyprgreet-root {{
     );
 }}
 
+@keyframes fp-breathe {{
+    0% {{
+        border-color: rgba({blue_r}, {blue_g}, {blue_b}, 0.28);
+        box-shadow: 0 0 0 0 rgba({blue_r}, {blue_g}, {blue_b}, 0.20);
+    }}
+    50% {{
+        border-color: rgba({blue_r}, {blue_g}, {blue_b}, 0.72);
+        box-shadow: 0 0 0 8px rgba({blue_r}, {blue_g}, {blue_b}, 0.0);
+    }}
+    100% {{
+        border-color: rgba({blue_r}, {blue_g}, {blue_b}, 0.28);
+        box-shadow: 0 0 0 0 rgba({blue_r}, {blue_g}, {blue_b}, 0.0);
+    }}
+}}
+
+@keyframes shake-x {{
+    0%   {{ transform: translateX(0px); }}
+    20%  {{ transform: translateX(-7px); }}
+    40%  {{ transform: translateX(7px); }}
+    60%  {{ transform: translateX(-5px); }}
+    80%  {{ transform: translateX(4px); }}
+    100% {{ transform: translateX(0px); }}
+}}
+
+.center-stage {{
+    opacity: 0;
+    transform: translateY(12px);
+    transition: opacity 240ms cubic-bezier(0.22, 1, 0.36, 1),
+                transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}}
+
+.center-stage.stage-visible {{
+    opacity: 1;
+    transform: translateY(0px);
+}}
+
+.center-stage.stage-leaving {{
+    opacity: 0;
+    transform: translateY(-6px);
+    transition: opacity 160ms ease-in, transform 160ms ease-in;
+}}
+
+.shake {{
+    animation: shake-x 260ms ease-in-out;
+}}
+
 .clock-time {{
     font-size: 92px;
     font-weight: 700;
@@ -196,6 +242,10 @@ window.hyprgreet-root {{
     border: 1px solid rgba({blue_r}, {blue_g}, {blue_b}, 0.35);
     color: {blue};
     transition: all 180ms ease;
+}}
+
+.fp-badge.state-scanning {{
+    animation: fp-breathe 2.2s ease-in-out infinite;
 }}
 
 .fp-badge.state-success {{

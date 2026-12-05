@@ -49,6 +49,7 @@ struct SharedUi {
     auth_busy: Cell<bool>,
     fp_available: Cell<bool>,
 
+    center_stage: gtk4::Box,
     avatar_ring: gtk4::Box,
     avatar_container: gtk4::Box,
     fp_badge: gtk4::Box,
@@ -110,6 +111,40 @@ impl SharedUi {
     fn set_status(&self, text: &str, state: &str) {
         self.status_label.set_text(text);
         self.set_visual_state(state);
+    }
+
+    fn trigger_shake(&self) {
+        let target: gtk4::Widget = if self.method.get() == AuthMethod::Password {
+            self.pw_row.clone().upcast()
+        } else {
+            self.fp_badge.clone().upcast()
+        };
+        target.remove_css_class("shake");
+        let t_add = target.clone();
+        glib::idle_add_local_once(move || {
+            t_add.add_css_class("shake");
+            let t_rm = t_add.clone();
+            glib::timeout_add_local_once(Duration::from_millis(280), move || {
+                t_rm.remove_css_class("shake");
+            });
+        });
+    }
+
+    fn play_entrance(&self) {
+        self.center_stage.remove_css_class("stage-leaving");
+        self.center_stage.remove_css_class("stage-visible");
+        let stage = self.center_stage.clone();
+        glib::timeout_add_local_once(Duration::from_millis(20), move || {
+            stage.add_css_class("stage-visible");
+        });
+    }
+
+    fn play_exit_then<F: Fn() + 'static>(&self, after: F) {
+        self.center_stage.remove_css_class("stage-visible");
+        self.center_stage.add_css_class("stage-leaving");
+        glib::timeout_add_local_once(Duration::from_millis(165), move || {
+            after();
+        });
     }
 
     fn cancel_lock_fprint(&self) {
@@ -420,17 +455,20 @@ pub fn build_app_ui(
                 app.quit();
                 return;
             }
+            ui.play_entrance();
             ui.switch_to_fingerprint();
         }
         AppMode::Greeter => {
             primary_window.fullscreen();
             primary_window.present();
+            ui.play_entrance();
             ui.switch_to_fingerprint();
         }
         AppMode::Preview => {
             primary_window.set_default_size(1280, 760);
             primary_window.set_title(Some("hyprgreet — preview"));
             primary_window.present();
+            ui.play_entrance();
             ui.switch_to_fingerprint();
         }
     }
@@ -511,8 +549,9 @@ fn build_primary_content(
     top_spacer.set_vexpand(true);
     root.append(&top_spacer);
 
-    // Main center column
+    // Main center column (animated entrance/exit stage)
     let center = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+    center.add_css_class("center-stage");
     center.set_halign(gtk4::Align::Center);
     center.set_valign(gtk4::Align::Center);
 
@@ -694,6 +733,7 @@ fn build_primary_content(
         method: Cell::new(AuthMethod::Fingerprint),
         auth_busy: Cell::new(false),
         fp_available: Cell::new(true),
+        center_stage: center.clone(),
         avatar_ring,
         avatar_container,
         fp_badge,
@@ -718,6 +758,13 @@ fn build_primary_content(
     // Bottom bar left: session selector (greeter/preview) + keyboard layout selector (all modes)
     let left_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
     left_box.set_valign(gtk4::Align::End);
+    if mode == AppMode::Preview {
+        let demo_hint = gtk4::Label::new(Some("Preview:  F1 open  ·  F2 error shake  ·  F3 success fade"));
+        demo_hint.add_css_class("bar-muted");
+        demo_hint.set_valign(gtk4::Align::End);
+        bottom_bar.set_center_widget(Some(&demo_hint));
+    }
+
     if mode != AppMode::Lock {
         let session_btn = build_session_selector(Rc::clone(&ui));
         session_btn.set_valign(gtk4::Align::End);
@@ -728,6 +775,13 @@ fn build_primary_content(
         left_box.append(&kb_widget);
     }
     bottom_bar.set_start_widget(Some(&left_box));
+
+    if mode == AppMode::Preview {
+        let demo_hint = gtk4::Label::new(Some("Preview:  F1 open  ·  F2 error shake  ·  F3 success fade"));
+        demo_hint.add_css_class("bar-muted");
+        demo_hint.set_valign(gtk4::Align::End);
+        bottom_bar.set_center_widget(Some(&demo_hint));
+    }
 
     if mode != AppMode::Lock {
         let power_box = build_power_controls(mode);
@@ -788,6 +842,35 @@ fn build_primary_content(
     key_ctrl.set_propagation_phase(gtk4::PropagationPhase::Capture);
     let ui_key = Rc::clone(&ui);
     key_ctrl.connect_key_pressed(move |_, keyval, _, state| {
+        if ui_key.mode == AppMode::Preview {
+            if keyval == gdk::Key::F1 {
+                ui_key.play_entrance();
+                return glib::Propagation::Stop;
+            }
+            if keyval == gdk::Key::F2 {
+                ui_key.set_fp_icon_svg(false, &ui_key.theme.red);
+                ui_key.set_status("Incorrect — try again", "error");
+                ui_key.trigger_shake();
+                return glib::Propagation::Stop;
+            }
+            if keyval == gdk::Key::F3 {
+                ui_key.set_fp_icon_svg(true, &ui_key.theme.green);
+                ui_key.set_status("Verified", "success");
+                let ui_back = Rc::clone(&ui_key);
+                glib::timeout_add_local_once(Duration::from_millis(160), move || {
+                    let ui_reopen = Rc::clone(&ui_back);
+                    ui_back.play_exit_then(move || {
+                        let ui_r = Rc::clone(&ui_reopen);
+                        glib::timeout_add_local_once(Duration::from_millis(250), move || {
+                            ui_r.play_entrance();
+                            ui_r.switch_to_fingerprint();
+                        });
+                    });
+                });
+                return glib::Propagation::Stop;
+            }
+        }
+
         if keyval == gdk::Key::Escape {
             if ui_key.method.get() == AuthMethod::Password && ui_key.fp_available.get() {
                 ui_key.switch_to_fingerprint();
@@ -1112,6 +1195,7 @@ fn poll_greetd_events(ui: Rc<SharedUi>, rx: Receiver<GreetdEvent>, app: gtk4::Ap
                     ui.pw_entry.set_sensitive(true);
                     ui.pw_entry.set_text("");
                     ui.set_status(&err, "error");
+                    ui.trigger_shake();
                     // Re-arm password session automatically so the user can retry right away
                     if ui.method.get() == AuthMethod::Password {
                         if let Some(ref client) = ui.greetd {
@@ -1122,11 +1206,17 @@ fn poll_greetd_events(ui: Rc<SharedUi>, rx: Receiver<GreetdEvent>, app: gtk4::Ap
                 }
                 GreetdEvent::Authenticated => {
                     ui.set_fp_icon_svg(true, &ui.theme.green);
-                    ui.set_status("Starting session…", "success");
-                    let session = ui.current_session();
-                    if let Some(ref client) = ui.greetd {
-                        client.launch_session(session);
-                    }
+                    ui.set_status("Starting session...", "success");
+                    let ui_c = Rc::clone(&ui);
+                    glib::timeout_add_local_once(Duration::from_millis(130), move || {
+                        let ui_launch = Rc::clone(&ui_c);
+                        ui_c.play_exit_then(move || {
+                            let session = ui_launch.current_session();
+                            if let Some(ref client) = ui_launch.greetd {
+                                client.launch_session(session);
+                            }
+                        });
+                    });
                 }
                 GreetdEvent::SessionStarted => {
                     app.quit();
@@ -1152,18 +1242,23 @@ fn poll_lock_events(ui: Rc<SharedUi>, rx: Receiver<LockMsg>) {
                         ui.set_fp_icon_svg(true, &ui.theme.green);
                         ui.set_status("Verified", "success");
                         let ui_u = Rc::clone(&ui);
-                        glib::timeout_add_local_once(Duration::from_millis(160), move || {
-                            ui_u.trigger_unlock();
+                        glib::timeout_add_local_once(Duration::from_millis(130), move || {
+                            let ui_done = Rc::clone(&ui_u);
+                            ui_u.play_exit_then(move || {
+                                ui_done.trigger_unlock();
+                            });
                         });
                     }
                     FprintEvent::Retry(hint) => {
                         if ui.method.get() == AuthMethod::Fingerprint {
                             ui.set_status(&hint, "warn");
+                            ui.trigger_shake();
                         }
                     }
                     FprintEvent::NoMatch { remaining } => {
                         if ui.method.get() == AuthMethod::Fingerprint {
                             ui.set_fp_icon_svg(false, &ui.theme.red);
+                            ui.trigger_shake();
                             if remaining > 0 {
                                 ui.set_status(
                                     &format!("Didn't match ({remaining} left)"),
@@ -1186,8 +1281,11 @@ fn poll_lock_events(ui: Rc<SharedUi>, rx: Receiver<LockMsg>) {
                 LockMsg::PamOk => {
                     ui.set_status("Unlocked", "success");
                     let ui_u = Rc::clone(&ui);
-                    glib::timeout_add_local_once(Duration::from_millis(120), move || {
-                        ui_u.trigger_unlock();
+                    glib::timeout_add_local_once(Duration::from_millis(110), move || {
+                        let ui_done = Rc::clone(&ui_u);
+                        ui_u.play_exit_then(move || {
+                            ui_done.trigger_unlock();
+                        });
                     });
                 }
                 LockMsg::PamErr => {
@@ -1195,6 +1293,7 @@ fn poll_lock_events(ui: Rc<SharedUi>, rx: Receiver<LockMsg>) {
                     ui.pw_entry.set_sensitive(true);
                     ui.pw_entry.set_text("");
                     ui.set_status("Incorrect password", "error");
+                    ui.trigger_shake();
                     ui.pw_entry.grab_focus();
                 }
             }
