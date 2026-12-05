@@ -58,6 +58,7 @@ struct SharedUi {
     pw_entry: gtk4::PasswordEntry,
     auth_stack: gtk4::Stack,
     status_label: gtk4::Label,
+    method_thumb: gtk4::Box,
     btn_fp: gtk4::Button,
     btn_pw: gtk4::Button,
     theme: Theme,
@@ -181,6 +182,7 @@ impl SharedUi {
         self.auth_busy.set(false);
         self.pw_entry.set_text("");
         self.auth_stack.set_visible_child_name("fingerprint");
+        self.method_thumb.remove_css_class("pos-right");
         self.btn_fp.add_css_class("active");
         self.btn_pw.remove_css_class("active");
         self.set_fp_icon_svg(false, &self.theme.blue);
@@ -204,6 +206,7 @@ impl SharedUi {
         self.method.set(AuthMethod::Password);
         self.auth_busy.set(false);
         self.auth_stack.set_visible_child_name("password");
+        self.method_thumb.add_css_class("pos-right");
         self.btn_pw.add_css_class("active");
         self.btn_fp.remove_css_class("active");
 
@@ -549,10 +552,10 @@ fn build_primary_content(
         None
     };
 
-    // Auth stack: Fingerprint (default) vs Password with smooth horizontal drawer slide
+    // Auth stack: Fingerprint (default) vs Password with clean crossfade
     let auth_stack = gtk4::Stack::new();
-    auth_stack.set_transition_type(gtk4::StackTransitionType::SlideLeftRight);
-    auth_stack.set_transition_duration(200);
+    auth_stack.set_transition_type(gtk4::StackTransitionType::Crossfade);
+    auth_stack.set_transition_duration(150);
     auth_stack.set_halign(gtk4::Align::Center);
     auth_stack.set_vhomogeneous(true);
 
@@ -621,10 +624,21 @@ fn build_primary_content(
     status_label.set_halign(gtk4::Align::Center);
     center.append(&status_label);
 
-    // Windows-Hello-style method switcher pill
-    let switcher = gtk4::Box::new(gtk4::Orientation::Horizontal, 4);
-    switcher.add_css_class("method-switcher");
-    switcher.set_halign(gtk4::Align::Center);
+    // Segmented-control method switcher with sliding highlight pill
+    let switcher_wrap = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
+    switcher_wrap.add_css_class("method-switcher");
+    switcher_wrap.set_halign(gtk4::Align::Center);
+
+    let switcher_overlay = gtk4::Overlay::new();
+
+    let method_thumb = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
+    method_thumb.add_css_class("method-thumb");
+    method_thumb.set_halign(gtk4::Align::Start);
+    method_thumb.set_valign(gtk4::Align::Fill);
+    method_thumb.set_can_target(false);
+
+    let btn_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 4);
+    btn_row.set_homogeneous(true);
 
     let btn_fp = gtk4::Button::with_label("󰈷  Fingerprint");
     btn_fp.add_css_class("method-btn");
@@ -633,9 +647,18 @@ fn build_primary_content(
     let btn_pw = gtk4::Button::with_label("󰌋  Password");
     btn_pw.add_css_class("method-btn");
 
-    switcher.append(&btn_fp);
-    switcher.append(&btn_pw);
-    center.append(&switcher);
+    btn_row.append(&btn_fp);
+    btn_row.append(&btn_pw);
+
+    let track = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
+    track.set_size_request(276, 34);
+    track.append(&method_thumb);
+    btn_row.set_size_request(276, 34);
+
+    switcher_overlay.set_child(Some(&track));
+    switcher_overlay.add_overlay(&btn_row);
+    switcher_wrap.append(&switcher_overlay);
+    center.append(&switcher_wrap);
 
     root.append(&center);
 
@@ -667,6 +690,7 @@ fn build_primary_content(
         pw_entry,
         auth_stack,
         status_label,
+        method_thumb,
         btn_fp,
         btn_pw,
         theme,
@@ -1032,6 +1056,7 @@ fn poll_greetd_events(ui: Rc<SharedUi>, rx: Receiver<GreetdEvent>, app: gtk4::Ap
                     let was_fp = ui.method.get() == AuthMethod::Fingerprint;
                     ui.method.set(AuthMethod::Password);
                     ui.auth_stack.set_visible_child_name("password");
+                    ui.method_thumb.add_css_class("pos-right");
                     ui.btn_pw.add_css_class("active");
                     ui.btn_fp.remove_css_class("active");
                     if was_fp {

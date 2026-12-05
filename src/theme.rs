@@ -301,22 +301,41 @@ menubutton > button:focus-visible {{
 }}
 
 .method-switcher {{
-    background-color: rgba({surf_r}, {surf_g}, {surf_b}, 0.65);
+    background-color: rgba({surf_r}, {surf_g}, {surf_b}, 0.68);
     border: 1px solid rgba(255, 255, 255, 0.08);
     border-radius: 9999px;
     padding: 4px;
     margin-top: 18px;
 }}
 
+.method-thumb {{
+    min-width: 136px;
+    min-height: 34px;
+    padding: 0;
+    border-radius: 9999px;
+    background-color: rgba({blue_r}, {blue_g}, {blue_b}, 0.22);
+    border: 1px solid rgba({blue_r}, {blue_g}, {blue_b}, 0.45);
+    transform: translateX(0px);
+    transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}}
+
+.method-thumb.pos-right {{
+    transform: translateX(140px);
+}}
+
 .method-btn {{
+    min-width: 136px;
+    min-height: 34px;
     background: transparent;
+    background-image: none;
     border: 1px solid transparent;
     border-radius: 9999px;
-    padding: 6px 14px;
+    padding: 0;
     color: {fg_muted};
     font-size: 12.5px;
     font-weight: 500;
-    transition: all 140ms ease;
+    box-shadow: none;
+    transition: color 180ms ease;
 }}
 
 .method-btn:hover {{
@@ -324,9 +343,8 @@ menubutton > button:focus-visible {{
 }}
 
 .method-btn.active {{
-    background-color: rgba({blue_r}, {blue_g}, {blue_b}, 0.2);
-    border-color: rgba({blue_r}, {blue_g}, {blue_b}, 0.45);
     color: {fg};
+    font-weight: 600;
 }}
 
 .bottom-bar {{
