@@ -783,8 +783,14 @@ fn build_primary_content(
         bottom_bar.set_center_widget(Some(&demo_hint));
     }
 
-    if mode != AppMode::Lock {
-        let power_box = build_power_controls(mode);
+    let show_power = mode != AppMode::Lock || std::env::var_os("HYPRGREET_BOOT_LOCK").is_some();
+    if show_power {
+        let power_mode = if mode == AppMode::Preview {
+            AppMode::Preview
+        } else {
+            AppMode::Greeter
+        };
+        let power_box = build_power_controls(power_mode);
         power_box.set_valign(gtk4::Align::End);
         bottom_bar.set_end_widget(Some(&power_box));
     }

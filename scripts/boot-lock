@@ -1,0 +1,3 @@
+#!/bin/sh
+export HYPRGREET_BOOT_LOCK=1
+exec /usr/local/bin/hyprgreet --lock

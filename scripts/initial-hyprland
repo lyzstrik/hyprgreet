@@ -1,0 +1,7 @@
+#!/bin/sh
+# First-boot session launched by greetd [initial_session].
+# Starts Hyprland (uwsm) locked from frame 0 via --locked-cmd so wayle and wallpaper
+# finish loading invisibly behind hyprgreet --lock (0 ms black screen on unlock).
+# Logging out returns cleanly to [default_session] (hyprgreet --greeter session picker).
+printf '\033[?25l\033[2J\033[H' 2>/dev/null || true
+exec /usr/lib/hyprgreet/session-wrapper uwsm start -e -D Hyprland -- /usr/bin/start-hyprland -- --locked-cmd /usr/lib/hyprgreet/boot-lock

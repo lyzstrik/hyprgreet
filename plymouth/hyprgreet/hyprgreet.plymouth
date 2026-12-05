@@ -1,10 +1,41 @@
 [Plymouth Theme]
 Name=Hyprgreet Minimal
-Description=Clean minimal dark LUKS screen with horizontal pixel-art loading bar
-ModuleName=script
-Font=JetBrainsMono Nerd Font 12
-MonospaceFont=JetBrainsMono Nerd Font 10
+Description=Clean dark LUKS screen with live US/FR keymap indicator and horizontal pixel-art loading bar
+ModuleName=two-step
 
-[script]
+[two-step]
+Font=JetBrainsMono Nerd Font 11
+TitleFont=JetBrainsMono Nerd Font 14
+MonospaceFont=JetBrainsMono Nerd Font 10
 ImageDir=/usr/share/plymouth/themes/hyprgreet
-ScriptFile=/usr/share/plymouth/themes/hyprgreet/hyprgreet.script
+DialogHorizontalAlignment=.5
+DialogVerticalAlignment=.48
+TitleHorizontalAlignment=.5
+TitleVerticalAlignment=.38
+HorizontalAlignment=.5
+VerticalAlignment=.56
+WatermarkHorizontalAlignment=.5
+WatermarkVerticalAlignment=.94
+Transition=none
+TransitionDuration=0.0
+BackgroundStartColor=0x1e1f22
+BackgroundEndColor=0x1e1f22
+ProgressBarBackgroundColor=0x282c34
+ProgressBarForegroundColor=0x6c9ce6
+MessageBelowAnimation=true
+
+[boot-up]
+UseEndAnimation=false
+
+[shutdown]
+UseEndAnimation=false
+
+[reboot]
+UseEndAnimation=false
+
+[updates]
+SuppressMessages=true
+ProgressBarShowPercentComplete=true
+UseProgressBar=true
+Title=Installing Updates...
+SubTitle=Do not turn off your computer

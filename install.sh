@@ -18,6 +18,8 @@ install -Dm755 "$BIN" /usr/local/bin/hyprgreet
 install -Dm755 "$SCRIPT_DIR/scripts/hyprgreet-sync" /usr/local/bin/hyprgreet-sync
 install -Dm755 "$SCRIPT_DIR/scripts/hyprgreet-launcher" /usr/lib/hyprgreet/hyprgreet-launcher
 install -Dm755 "$SCRIPT_DIR/scripts/session-wrapper" /usr/lib/hyprgreet/session-wrapper
+install -Dm755 "$SCRIPT_DIR/scripts/boot-lock" /usr/lib/hyprgreet/boot-lock
+install -Dm755 "$SCRIPT_DIR/scripts/initial-hyprland" /usr/lib/hyprgreet/initial-hyprland
 install -Dm755 "$SCRIPT_DIR/scripts/check-password-only" /usr/lib/hyprgreet/check-password-only
 install -Dm644 "$SCRIPT_DIR/system/greetd-hyprland.lua" /usr/lib/hyprgreet/greetd-hyprland.lua
 

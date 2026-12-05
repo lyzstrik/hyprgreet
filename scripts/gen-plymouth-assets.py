@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Generates smooth SVG-rendered LUKS padlock/box sprites + a crisp horizontal pixel-art loading bar."""
+"""Generates smooth vector LUKS assets + 16-frame horizontal pixel-art throbber for Plymouth two-step."""
 
+import shutil
 import struct
 import subprocess
 import tempfile
@@ -8,6 +9,7 @@ import zlib
 from pathlib import Path
 
 OUT = Path(__file__).resolve().parent.parent / "plymouth" / "hyprgreet"
+SPINNER_DIR = Path("/usr/share/plymouth/themes/spinner")
 
 TRANSPARENT = (0, 0, 0, 0)
 SURFACE = (40, 44, 52, 255)      # #282c34
@@ -16,9 +18,6 @@ SEG_DIM = (34, 38, 46, 255)
 BLUE = (108, 156, 230, 255)      # #6c9ce6
 BLUE_HI = (156, 192, 246, 255)
 BLUE_MID = (70, 104, 158, 255)
-GREEN = (82, 139, 102, 255)      # #528b66
-GREEN_HI = (118, 184, 141, 255)
-GREEN_MID = (58, 100, 73, 255)
 
 
 def write_png(path: Path, width: int, height: int, pixels: list[list[tuple[int, int, int, int]]]) -> None:
@@ -51,99 +50,110 @@ def render_svg(svg: str, w: int, h: int, out_path: Path) -> None:
         tmp_path.unlink(missing_ok=True)
 
 
-def make_pixel_bar_frame() -> None:
-    # 202x22 crisp pixel-art bar frame (stepped 2px pixel corners, 12 segments inside)
-    # 12 segments * 16px - 2px = 190px inner + 12px margins = 202px wide, 22px tall
+def make_throbber_frames() -> None:
+    # 16 frames of a sleek horizontal 12-segment pixel-art loading bar (202x22)
     w, h = 202, 22
-    px = [[TRANSPARENT for _ in range(w)] for _ in range(h)]
-    for y in range(h):
-        for x in range(w):
-            # 2px stepped pixel corners
-            if (x < 2 and y < 2) or (x < 2 and y >= h - 2) or (x >= w - 2 and y < 2) or (x >= w - 2 and y >= h - 2):
-                continue
-            if x < 2 or x >= w - 2 or y < 2 or y >= h - 2 or (x in (2, 3, w - 4, w - 3) and y in (2, 3, h - 4, h - 3)):
-                px[y][x] = BORDER_DIM
+    seg_count = 12
+    total_frames = 15
+
+    for frame in range(total_frames):
+        px = [[TRANSPARENT for _ in range(w)] for _ in range(h)]
+        # Pixel-art stepped border frame
+        for y in range(h):
+            for x in range(w):
+                if (x < 2 and y < 2) or (x < 2 and y >= h - 2) or (x >= w - 2 and y < 2) or (x >= w - 2 and y >= h - 2):
+                    continue
+                if x < 2 or x >= w - 2 or y < 2 or y >= h - 2 or (x in (2, 3, w - 4, w - 3) and y in (2, 3, h - 4, h - 3)):
+                    px[y][x] = BORDER_DIM
+                else:
+                    px[y][x] = SURFACE
+
+        # 12 pixel segments (14x10 each, 2px gap, left->right smooth wave)
+        pos = frame
+        for i in range(seg_count):
+            if i == pos or i == pos - 1:
+                main_col, hi_col = BLUE, BLUE_HI
+            elif i == pos - 2:
+                main_col, hi_col = BLUE_MID, BLUE
             else:
-                px[y][x] = SURFACE
-    write_png(OUT / "bar-frame.png", w, h, px)
+                main_col, hi_col = SEG_DIM, SEG_DIM
 
+            sx = 6 + i * 16
+            sy = 6
+            for dy in range(10):
+                col = hi_col if dy < 2 else main_col
+                for dx in range(14):
+                    px[sy + dy][sx + dx] = col
 
-def make_pixel_segment(path: Path, main_col: tuple[int, int, int, int], hi_col: tuple[int, int, int, int]) -> None:
-    # 14x10 crisp chunky pixel segment with 2px top highlight strip
-    w, h = 14, 10
-    px = [[main_col for _ in range(w)] for _ in range(h)]
-    for y in range(2):
-        for x in range(w):
-            px[y][x] = hi_col
-    write_png(path, w, h, px)
+        write_png(OUT / f"throbber-{frame + 1:04d}.png", w, h, px)
 
 
 def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     for f in OUT.glob("*.png"):
         f.unlink()
+    (OUT / "hyprgreet.script").unlink(missing_ok=True)
 
-    # 1. Smooth minimal vector padlocks (same style as original preview!)
+    # Smooth vector lock icon (38x38 matches two-step dialog proportions)
     render_svg(
-        """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
-          <rect x="14" y="28" width="36" height="26" rx="7" fill="#282c34" stroke="#6c9ce6" stroke-width="2.5"/>
-          <path d="M22 28 V20 A10 10 0 0 1 42 20 V28" fill="none" stroke="#6c9ce6" stroke-width="2.5" stroke-linecap="round"/>
-          <circle cx="32" cy="40" r="3" fill="#d1d5db"/>
-          <rect x="30.8" y="42" width="2.4" height="6" rx="1.2" fill="#d1d5db"/>
+        """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" width="40" height="40">
+          <rect x="8" y="18" width="24" height="17" rx="4.5" fill="#282c34" stroke="#6c9ce6" stroke-width="2.2"/>
+          <path d="M13.5 18 V12.5 A6.5 6.5 0 0 1 26.5 12.5 V18" fill="none" stroke="#6c9ce6" stroke-width="2.2" stroke-linecap="round"/>
+          <circle cx="20" cy="25.5" r="2" fill="#d1d5db"/>
+          <rect x="19.1" y="27" width="1.8" height="4" rx="0.9" fill="#d1d5db"/>
         </svg>""",
-        64, 64, OUT / "lock-idle.png",
+        40, 40, OUT / "lock.png",
     )
 
+    # Smooth rounded password input box
     render_svg(
-        """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
-          <rect x="14" y="28" width="36" height="26" rx="7" fill="#282c34" stroke="#d97377" stroke-width="2.5"/>
-          <path d="M22 28 V20 A10 10 0 0 1 42 20 V28" fill="none" stroke="#d97377" stroke-width="2.5" stroke-linecap="round"/>
-          <rect x="30.6" y="34.5" width="2.8" height="8.5" rx="1.4" fill="#d97377"/>
-          <circle cx="32" cy="47.2" r="1.7" fill="#d97377"/>
+        """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 40" width="320" height="40">
+          <rect x="1" y="1" width="318" height="38" rx="10" fill="#282c34" stroke="#6c9ce6" stroke-opacity="0.55" stroke-width="1.5"/>
         </svg>""",
-        64, 64, OUT / "lock-err.png",
+        320, 40, OUT / "entry.png",
     )
 
-    render_svg(
-        """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
-          <rect x="14" y="28" width="36" height="26" rx="7" fill="#282c34" stroke="#528b66" stroke-width="2.5"/>
-          <path d="M42 28 V18 A10 10 0 0 0 22 18" fill="none" stroke="#528b66" stroke-width="2.5" stroke-linecap="round"/>
-          <path d="M25.5 41.2 L30.2 45.8 L39.2 36.8" fill="none" stroke="#528b66" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
-        </svg>""",
-        64, 64, OUT / "lock-ok.png",
-    )
-
-    # 2. Smooth rounded input boxes & round bullet (exact original clean style)
-    render_svg(
-        """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 44" width="320" height="44">
-          <rect x="1" y="1" width="318" height="42" rx="11" fill="#282c34" stroke="#6c9ce6" stroke-opacity="0.5" stroke-width="1.5"/>
-        </svg>""",
-        320, 44, OUT / "box-idle.png",
-    )
-
-    render_svg(
-        """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 44" width="320" height="44">
-          <rect x="1" y="1" width="318" height="42" rx="11" fill="#282c34" stroke="#d97377" stroke-opacity="0.85" stroke-width="1.8"/>
-        </svg>""",
-        320, 44, OUT / "box-err.png",
-    )
-
+    # Smooth round blue bullet
     render_svg(
         """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10" width="10" height="10">
           <circle cx="5" cy="5" r="4" fill="#6c9ce6"/>
         </svg>""",
-        10, 10, OUT / "dot.png",
+        10, 10, OUT / "bullet.png",
     )
 
-    # 3. Simple horizontal pixel-art loading bar sprites
-    make_pixel_bar_frame()
-    make_pixel_segment(OUT / "seg-blue.png", BLUE, BLUE_HI)
-    make_pixel_segment(OUT / "seg-blue-mid.png", BLUE_MID, BLUE)
-    make_pixel_segment(OUT / "seg-green.png", GREEN, GREEN_HI)
-    make_pixel_segment(OUT / "seg-green-mid.png", GREEN_MID, GREEN)
-    make_pixel_segment(OUT / "seg-dim.png", SEG_DIM, SEG_DIM)
+    # Clean keyboard icon next to live US/FR keymap indicator
+    render_svg(
+        """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36" width="36" height="36">
+          <rect x="4" y="10" width="28" height="16" rx="3.5" fill="#282c34" stroke="#8b92a5" stroke-width="1.8"/>
+          <rect x="8" y="14" width="3" height="2.5" rx="0.6" fill="#8b92a5"/>
+          <rect x="13" y="14" width="3" height="2.5" rx="0.6" fill="#8b92a5"/>
+          <rect x="18" y="14" width="3" height="2.5" rx="0.6" fill="#8b92a5"/>
+          <rect x="23" y="14" width="5" height="2.5" rx="0.6" fill="#8b92a5"/>
+          <rect x="8" y="19" width="4" height="2.5" rx="0.6" fill="#8b92a5"/>
+          <rect x="14" y="19" width="8" height="2.5" rx="0.6" fill="#8b92a5"/>
+          <rect x="24" y="19" width="4" height="2.5" rx="0.6" fill="#8b92a5"/>
+        </svg>""",
+        36, 36, OUT / "keyboard.png",
+    )
 
-    print("Generated smooth LUKS + pixel-art bar assets in", OUT)
+    # Clean amber Caps Lock icon
+    render_svg(
+        """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36" width="36" height="36">
+          <rect x="4" y="4" width="28" height="28" rx="6" fill="#282c34" stroke="#d9ad6c" stroke-width="1.8"/>
+          <path d="M18 10 L25 18 H21 V22 H15 V18 H11 Z" fill="#d9ad6c"/>
+          <rect x="15" y="24.5" width="6" height="2.2" rx="1" fill="#d9ad6c"/>
+        </svg>""",
+        36, 36, OUT / "capslock.png",
+    )
+
+    # Copy official Plymouth keymap-render.png atlas so live US / FR badges work natively!
+    keymap_src = SPINNER_DIR / "keymap-render.png"
+    if keymap_src.is_file():
+        shutil.copy2(keymap_src, OUT / "keymap-render.png")
+
+    # Generate 15-frame horizontal pixel-art loading bar throbber
+    make_throbber_frames()
+    print("Generated Plymouth two-step theme assets in", OUT)
 
 
 if __name__ == "__main__":
