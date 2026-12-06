@@ -1,0 +1,18 @@
+# Rosé Pine theme for hyprgreet (compatible with wayle styling.palette)
+# Official palette: https://rosepinetheme.com/palette (Main)
+# Preview with: HYPRGREET_THEME=rose-pine hyprgreet --preview
+
+[general]
+font-sans = "JetBrainsMono Nerd Font"
+
+[styling.palette]
+bg = "#191724"
+surface = "#1f1d2e"
+elevated = "#26233a"
+fg = "#e0def4"
+fg-muted = "#908caa"
+primary = "#c4a7e7"
+red = "#eb6f92"
+yellow = "#f6c177"
+green = "#9ccfd8"
+blue = "#c4a7e7"

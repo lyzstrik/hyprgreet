@@ -8,8 +8,11 @@ fi
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TARGET_USER="${SUDO_USER:-}"
 BIN="$SCRIPT_DIR/target/release/hyprgreet"
+if [ ! -f "$BIN" ] && [ -f "$SCRIPT_DIR/hyprgreet" ]; then
+    BIN="$SCRIPT_DIR/hyprgreet"
+fi
 
-if [ ! -f "$BIN" ] || [ ! -x "$BIN" ]; then
+if [ ! -f "$BIN" ] || [ -L "$BIN" ] || [ ! -x "$BIN" ]; then
     echo "Release binary not found at $BIN — run 'cargo build --release' first." >&2
     exit 1
 fi
@@ -29,10 +32,21 @@ install -Dm755 -o root -g root "$SCRIPT_DIR/scripts/check-password-only" /usr/li
 install -Dm644 -o root -g root "$SCRIPT_DIR/system/greetd-hyprland.lua" /usr/lib/hyprgreet/greetd-hyprland.lua
 
 # External theme assets (override via ~/.config/hyprgreet/ or HYPRGREET_THEME=<name>)
-install -Dm644 -o root -g root "$SCRIPT_DIR/themes/default/theme.toml" /usr/share/hyprgreet/themes/default/theme.toml
-install -Dm644 -o root -g root "$SCRIPT_DIR/themes/default/style.css" /usr/share/hyprgreet/themes/default/style.css
-install -Dm644 -o root -g root "$SCRIPT_DIR/themes/default/icons/fingerprint.svg" /usr/share/hyprgreet/themes/default/icons/fingerprint.svg
-install -Dm644 -o root -g root "$SCRIPT_DIR/themes/default/icons/check.svg" /usr/share/hyprgreet/themes/default/icons/check.svg
+install -d -m 0755 -o root -g root /usr/share/hyprgreet/themes
+for theme_dir in "$SCRIPT_DIR"/themes/*/; do
+    [ -d "$theme_dir" ] || continue
+    theme_name="$(basename "$theme_dir")"
+    install -d -m 0755 -o root -g root "/usr/share/hyprgreet/themes/$theme_name"
+    while IFS= read -r -d '' rel; do
+        src="$theme_dir$rel"
+        dst="/usr/share/hyprgreet/themes/$theme_name/$rel"
+        if [ -d "$src" ]; then
+            install -d -m 0755 -o root -g root "$dst"
+        elif [ -f "$src" ] && [ ! -L "$src" ]; then
+            install -Dm644 -o root -g root "$src" "$dst"
+        fi
+    done < <(cd "$theme_dir" && find . -mindepth 1 -printf '%P\0')
+done
 
 # Runtime directory (/run/hyprgreet) and greeter-only state directory (/var/lib/hyprgreet)
 install -Dm644 -o root -g root "$SCRIPT_DIR/system/tmpfiles-hyprgreet.conf" /etc/tmpfiles.d/hyprgreet.conf
@@ -45,18 +59,16 @@ install -d -m 0755 -o "$TARGET_USER" -g greeter /var/cache/hyprgreet
 
 # PAM configs (root-owned, preserve one-time backup of /etc/pam.d/greetd)
 install -Dm644 -o root -g root "$SCRIPT_DIR/pam/hyprgreet-lock" /etc/pam.d/hyprgreet-lock
-if [ -f /etc/pam.d/greetd ] && [ ! -L /etc/pam.d/greetd ] && [ ! -f /etc/pam.d/greetd.hyprgreet.bak ]; then
-    cp -a /etc/pam.d/greetd /etc/pam.d/greetd.hyprgreet.bak
+if [ -f /etc/pam.d/greetd ] && [ ! -f /etc/pam.d/greetd.hyprgreet.bak ]; then
+    install -m 0644 -o root -g root /etc/pam.d/greetd /etc/pam.d/greetd.hyprgreet.bak
 fi
 install -Dm644 -o root -g root "$SCRIPT_DIR/pam/greetd" /etc/pam.d/greetd
 
 # greetd config MUST stay root:root (never writable by unprivileged greeter account!)
 install -d -m 0755 -o root -g root /etc/greetd
 chown root:root /etc/greetd
-if [ -f /etc/greetd/config.toml ] && [ ! -L /etc/greetd/config.toml ] && [ ! -f /etc/greetd/config.toml.hyprgreet.bak ]; then
-    cp -a /etc/greetd/config.toml /etc/greetd/config.toml.hyprgreet.bak
-    chown root:root /etc/greetd/config.toml.hyprgreet.bak
-    chmod 0644 /etc/greetd/config.toml.hyprgreet.bak
+if [ -f /etc/greetd/config.toml ] && [ ! -f /etc/greetd/config.toml.hyprgreet.bak ]; then
+    install -m 0644 -o root -g root /etc/greetd/config.toml /etc/greetd/config.toml.hyprgreet.bak
 fi
 
 TMP_GREETD=$(mktemp /etc/greetd/.config.toml.XXXXXX)

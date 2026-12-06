@@ -1,0 +1,18 @@
+# Gruvbox Dark theme for hyprgreet (compatible with wayle styling.palette)
+# Official palette: https://github.com/morhetz/gruvbox (Dark Medium)
+# Preview with: HYPRGREET_THEME=gruvbox hyprgreet --preview
+
+[general]
+font-sans = "JetBrainsMono Nerd Font"
+
+[styling.palette]
+bg = "#282828"
+surface = "#3c3836"
+elevated = "#504945"
+fg = "#ebdbb2"
+fg-muted = "#a89984"
+primary = "#98971a"
+red = "#fb4934"
+yellow = "#fabd2f"
+green = "#b8bb26"
+blue = "#83a598"
