@@ -1,0 +1,45 @@
+name: Bug Report
+description: Report a greeter, lockscreen, PAM, fprintd, theming, or Plymouth issue
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: Please redact any passwords, tokens, or personal data before submitting logs.
+
+  - type: input
+    id: environment
+    attributes:
+      label: Distribution, Compositor & GTK Version
+      placeholder: e.g. Arch Linux — Hyprland 0.48 (uwsm) — GTK 4.16, gtk4-layer-shell 1.1
+    validations:
+      required: true
+
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Mode Affected
+      options:
+        - Greeter (--greeter / greetd)
+        - Lockscreen (--lock / ext-session-lock-v1)
+        - Post-login Splash (--splash)
+        - Preview (--preview)
+        - Theme / CSS / hyprgreet-sync
+        - Plymouth LUKS theme
+        - Build / Install
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Clear description of the bug and steps to reproduce.
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant Logs
+      description: Output of `journalctl -u greetd -n 50`, `journalctl -u fprintd -n 50`, or terminal stderr from `hyprgreet --preview`.
+      render: shell

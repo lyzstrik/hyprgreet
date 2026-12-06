@@ -1,0 +1,102 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+jobs:
+  rust-build:
+    name: Build, Lint & Test (Arch Linux)
+    runs-on: ubuntu-latest
+    container:
+      image: archlinux:base-devel
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust, GTK4, gtk4-layer-shell, D-Bus & PAM
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          pacman -Syu --noconfirm --needed \
+            rust \
+            gtk4 \
+            gtk4-layer-shell \
+            dbus \
+            pam \
+            pkgconf
+
+      - name: Cache Cargo artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: arch-cargo-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            arch-cargo-
+
+      - name: Check formatting
+        run: cargo fmt -- --check
+
+      - name: Run Clippy
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Run unit tests
+        run: cargo test
+
+      - name: Build release binary
+        run: cargo build --release
+
+      - name: Smoke test CLI
+        run: ./target/release/hyprgreet --help
+
+  lint-scripts:
+    name: Scripts & Assets Lint
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install shellcheck
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends shellcheck
+
+      - name: Check shell & Python scripts
+        run: |
+          set -euo pipefail
+          for f in install.sh scripts/*; do
+            [ -f "$f" ] || continue
+            shebang=$(head -n 1 "$f")
+            case "$shebang" in
+              *bash*)
+                echo "Checking bash script: $f"
+                bash -n "$f"
+                shellcheck -S error "$f"
+                ;;
+              */sh*)
+                echo "Checking POSIX sh script: $f"
+                sh -n "$f"
+                shellcheck -S error "$f"
+                ;;
+              *python*)
+                echo "Checking Python script: $f"
+                python3 -m py_compile "$f"
+                ;;
+            esac
+          done
+
+      - name: Validate SVG assets
+        run: |
+          python3 - <<'EOF'
+          import pathlib, sys, xml.etree.ElementTree as ET
+          svgs = list(pathlib.Path("assets").glob("**/*.svg")) + list(pathlib.Path("themes").glob("**/*.svg"))
+          if not svgs:
+              sys.exit("No SVG files found")
+          for p in sorted(svgs):
+              ET.parse(p)
+              print(f"OK: {p}")
+          EOF

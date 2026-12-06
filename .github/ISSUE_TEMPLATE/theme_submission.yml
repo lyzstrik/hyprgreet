@@ -1,0 +1,37 @@
+name: Theme Submission
+description: Share a custom hyprgreet theme (theme.toml, style.css, icons)
+labels: ["theme"]
+body:
+  - type: markdown
+    attributes:
+      value: Share your custom theme for `hyprgreet`! See `CONTRIBUTING.md` for the `themes/<name>/` directory structure.
+
+  - type: input
+    id: theme_name
+    attributes:
+      label: Theme Name
+      placeholder: e.g. catppuccin-mocha, gruvbox-dark, nord
+    validations:
+      required: true
+
+  - type: input
+    id: repo_or_pr
+    attributes:
+      label: Repository Link or PR URL
+      placeholder: https://github.com/user/hyprgreet-theme-...
+    validations:
+      required: true
+
+  - type: textarea
+    id: preview
+    attributes:
+      label: Preview Screenshot
+      description: Drag and drop a screenshot captured with `hyprgreet --preview`.
+    validations:
+      required: true
+
+  - type: textarea
+    id: notes
+    attributes:
+      label: Palette & Notes
+      placeholder: Fonts used, matching Plymouth/wayle palette notes, or optional icon overrides.

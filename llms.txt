@@ -1,0 +1,37 @@
+# hyprgreet
+
+> Unified minimal GTK4 Wayland greeter (`greetd`) and lockscreen (`ext-session-lock-v1`) in Rust with fingerprint-first authentication (`fprintd`), instant password fallback, external GTK4 CSS theming, `wayle` palette sync, and a matching Plymouth LUKS boot splash.
+
+## Canonical URLs
+- Repository: https://github.com/lyzstrik/hyprgreet
+- License: MIT (`LICENSE`)
+
+## Execution Modes
+- `hyprgreet --greeter`: Runs as a `greetd` Wayland greeter (auto-selected when `GREETD_SOCK` is set).
+- `hyprgreet --lock`: Locks the active Wayland session using `ext-session-lock-v1` (`gtk4-layer-shell`).
+- `hyprgreet --splash`: Post-login transition curtain until desktop services are ready (`--splash-preview` to preview).
+- `hyprgreet --preview`: Safe non-locking window for testing UI and custom themes.
+
+## Architecture & Authentication
+- Language & Toolkit: Rust (edition 2021), `gtk4` (`v4_14`), `gtk4-layer-shell` (`ext-session-lock-v1`), `libdbus-1` (`fprintd`), `libpam`.
+- Fingerprint-first UX: Verification starts automatically; pressing any printable key or selecting Password cancels fingerprint auth immediately and switches to password input without waiting for PAM timeouts.
+- Greeter PAM (`/etc/pam.d/greetd`): Uses `pam_exec` (`check-password-only`) to bypass `pam_fprintd.so` when the user switches to password mode.
+- Lockscreen PAM (`/etc/pam.d/hyprgreet-lock`): Password-only PAM stack; `fprintd` is queried directly over system D-Bus.
+- Boot integration: `plymouth/hyprgreet/` provides a matching `#1e1f22` / `#6c9ce6` graphical LUKS passphrase prompt (`scripts/setup-plymouth.sh`).
+
+## Theming & Customization
+- Default theme: `themes/default/` (`theme.toml`, `style.css`, `icons/fingerprint.svg`, `icons/check.svg`).
+- User overrides: `~/.config/hyprgreet/` or `~/.config/hyprgreet/themes/<name>/` with `HYPRGREET_THEME=<name>`.
+- Automatic sync: `hyprgreet-sync` mirrors `~/.config/wayle/config.toml` palette, `~/.face` avatar, and blurred wallpaper into `/var/cache/hyprgreet/` for greeter visibility.
+- CSS variables: `@hg_bg`, `@hg_surface`, `@hg_elevated`, `@hg_fg`, `@hg_fg_muted`, `@hg_primary`, `@hg_blue`, `@hg_green`, `@hg_red`, `@hg_yellow`.
+
+## Build & Install
+```sh
+cargo build --release
+sudo ./install.sh
+hyprgreet-sync
+```
+Optional Plymouth LUKS boot splash:
+```sh
+sudo ./scripts/setup-plymouth.sh
+```

@@ -1,0 +1,137 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 540" width="880" height="540" role="img" aria-label="hyprgreet GTK4 Wayland greeter and lockscreen preview">
+  <defs>
+    <clipPath id="frame-clip">
+      <rect x="0.5" y="0.5" width="879" height="539" rx="14" />
+    </clipPath>
+
+    <radialGradient id="ambient-left" cx="22%" cy="28%" r="55%">
+      <stop offset="0%" stop-color="#6c9ce6" stop-opacity="0.16" />
+      <stop offset="55%" stop-color="#3b5170" stop-opacity="0.06" />
+      <stop offset="100%" stop-color="#1e1f22" stop-opacity="0" />
+    </radialGradient>
+
+    <radialGradient id="ambient-right" cx="80%" cy="76%" r="52%">
+      <stop offset="0%" stop-color="#457d58" stop-opacity="0.13" />
+      <stop offset="55%" stop-color="#282c34" stop-opacity="0.05" />
+      <stop offset="100%" stop-color="#1e1f22" stop-opacity="0" />
+    </radialGradient>
+
+    <linearGradient id="bg-scrim" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1e1f22" stop-opacity="0.48" />
+      <stop offset="55%" stop-color="#1e1f22" stop-opacity="0.68" />
+      <stop offset="100%" stop-color="#1e1f22" stop-opacity="0.86" />
+    </linearGradient>
+
+    <linearGradient id="avatar-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#313641" />
+      <stop offset="100%" stop-color="#24272e" />
+    </linearGradient>
+
+    <filter id="soft-shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="8" stdDeviation="12" flood-color="#000000" flood-opacity="0.42" />
+    </filter>
+
+    <style>
+      .ui-font { font-family: "JetBrainsMono Nerd Font", "JetBrains Mono", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+      .clock-time { fill: #d1d5db; font-size: 64px; font-weight: 700; letter-spacing: -1.5px; text-anchor: middle; }
+      .clock-date { fill: #8b92a5; font-size: 14px; font-weight: 400; letter-spacing: 0.4px; text-anchor: middle; }
+      .username { fill: #d1d5db; font-size: 16px; font-weight: 600; text-anchor: middle; }
+      .status { fill: #8b92a5; font-size: 12.5px; font-weight: 400; text-anchor: middle; }
+      .seg-active { fill: #d1d5db; font-size: 12px; font-weight: 600; text-anchor: middle; }
+      .seg-idle { fill: #8b92a5; font-size: 12px; font-weight: 500; text-anchor: middle; }
+      .pill-text { fill: #d1d5db; font-size: 12px; font-weight: 500; }
+    </style>
+  </defs>
+
+  <!-- Screen background + ambient blurred wallpaper simulation -->
+  <g clip-path="url(#frame-clip)">
+    <rect width="880" height="540" fill="#1e1f22" />
+    <rect width="880" height="540" fill="url(#ambient-left)" />
+    <rect width="880" height="540" fill="url(#ambient-right)" />
+    <rect width="880" height="540" fill="url(#bg-scrim)" />
+
+    <!-- Clock & Date -->
+    <text x="440" y="108" class="ui-font clock-time">09:42</text>
+    <text x="440" y="134" class="ui-font clock-date">Saturday, 5 December</text>
+
+    <!-- Avatar ring & circular placeholder -->
+    <g filter="url(#soft-shadow)">
+      <circle cx="440" cy="212" r="53" fill="none" stroke="#6c9ce6" stroke-opacity="0.16" stroke-width="8" />
+      <circle cx="440" cy="212" r="48" fill="#282c34" stroke="#6c9ce6" stroke-opacity="0.88" stroke-width="2" />
+      <circle cx="440" cy="212" r="44" fill="url(#avatar-bg)" />
+    </g>
+    <!-- Minimal user silhouette inside avatar -->
+    <circle cx="440" cy="200" r="13" fill="#8b92a5" fill-opacity="0.65" />
+    <path d="M 416 239 C 418 224 428 218 440 218 C 452 218 462 224 464 239" fill="#8b92a5" fill-opacity="0.65" />
+
+    <!-- Username -->
+    <text x="440" y="286" class="ui-font username">alex</text>
+
+    <!-- Centered fingerprint badge (scanning state) -->
+    <g>
+      <circle cx="440" cy="338" r="34" fill="none" stroke="#6c9ce6" stroke-opacity="0.16" stroke-width="5" />
+      <circle cx="440" cy="338" r="28" fill="#282c34" fill-opacity="0.82" stroke="#6c9ce6" stroke-opacity="0.62" stroke-width="1.3" />
+      <!-- Vector fingerprint icon (themes/default/icons/fingerprint.svg) -->
+      <g transform="translate(426, 324) scale(1.1667)" fill="none" stroke="#6c9ce6" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 10a2 2 0 0 0-2 2c0 1.02-.1 2.51-.26 4" />
+        <path d="M14 13.12c0 2.38 0 6.38-1 8.88" />
+        <path d="M17.29 21.02c.12-.6.43-2.3.5-3.02" />
+        <path d="M2 12a10 10 0 0 1 18-6" />
+        <path d="M2 16h.01" />
+        <path d="M21.8 16c.2-2 .131-5.354 0-6" />
+        <path d="M5 19.5C5.5 18 6 15 6 12a6 6 0 0 1 .34-2" />
+        <path d="M8.65 22c.21-.66.45-1.32.57-2" />
+        <path d="M9 6.8a6 6 0 0 1 9 5.2v2" />
+      </g>
+    </g>
+
+    <!-- Status hint -->
+    <text x="440" y="394" class="ui-font status">Touch fingerprint sensor — or start typing</text>
+
+    <!-- Segmented Auth Switcher: [ Fingerprint | Password ] -->
+    <g transform="translate(302, 412)">
+      <rect x="0" y="0" width="276" height="42" rx="21" fill="#282c34" fill-opacity="0.72" stroke="#ffffff" stroke-opacity="0.09" stroke-width="1" />
+      <!-- Active sliding thumb -->
+      <rect x="4" y="4" width="134" height="34" rx="17" fill="#6c9ce6" fill-opacity="0.22" stroke="#6c9ce6" stroke-opacity="0.48" stroke-width="1" />
+      <text x="71" y="25" class="ui-font seg-active">Fingerprint</text>
+      <text x="206" y="25" class="ui-font seg-idle">Password</text>
+    </g>
+
+    <!-- Bottom bar -->
+    <!-- Left: Session selector pill -->
+    <g transform="translate(28, 484)">
+      <rect x="0" y="0" width="176" height="34" rx="10" fill="#282c34" fill-opacity="0.76" stroke="#ffffff" stroke-opacity="0.09" stroke-width="1" />
+      <circle cx="17" cy="17" r="3.5" fill="#6c9ce6" />
+      <text x="29" y="21.5" class="ui-font pill-text">Hyprland (uwsm)</text>
+      <path d="M 156 14.5 L 160 18.5 L 164 14.5" fill="none" stroke="#8b92a5" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+    </g>
+
+    <!-- Right: Keyboard layout + Reboot + Power pills -->
+    <g transform="translate(698, 484)">
+      <!-- Keyboard pill -->
+      <rect x="0" y="0" width="60" height="34" rx="10" fill="#282c34" fill-opacity="0.76" stroke="#ffffff" stroke-opacity="0.09" stroke-width="1" />
+      <g transform="translate(12, 10)" fill="none" stroke="#8b92a5" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="0" y="2" width="15" height="10" rx="2" />
+        <path d="M3.5 5.5h.01M7.5 5.5h.01M11.5 5.5h.01M4.5 9h6" />
+      </g>
+      <text x="34" y="21.5" class="ui-font pill-text">US</text>
+
+      <!-- Reboot pill -->
+      <rect x="70" y="0" width="38" height="34" rx="10" fill="#282c34" fill-opacity="0.76" stroke="#ffffff" stroke-opacity="0.09" stroke-width="1" />
+      <g transform="translate(81, 9)" fill="none" stroke="#d1d5db" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M13 8a5.5 5.5 0 1 1-1.35-3.6" />
+        <path d="M13 2.5v3.2h-3.2" />
+      </g>
+
+      <!-- Power pill -->
+      <rect x="116" y="0" width="38" height="34" rx="10" fill="#282c34" fill-opacity="0.76" stroke="#ffffff" stroke-opacity="0.09" stroke-width="1" />
+      <g transform="translate(127, 9)" fill="none" stroke="#d1d5db" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M8 2.2v5.4" />
+        <path d="M4.2 4.6a5.5 5.5 0 1 0 7.6 0" />
+      </g>
+    </g>
+  </g>
+
+  <!-- Subtle outer frame stroke -->
+  <rect x="0.5" y="0.5" width="879" height="539" rx="14" fill="none" stroke="#30363d" stroke-width="1" />
+</svg>
