@@ -32,7 +32,7 @@ pub enum AuthMethod {
 pub enum LockMsg {
     Fprint { gen: u64, event: FprintEvent },
     PamOk { gen: u64 },
-    PamErr { gen: u64 },
+    PamErr { gen: u64, message: String },
 }
 
 pub struct SharedUi {
@@ -337,7 +337,18 @@ impl SharedUi {
                     thread::spawn(move || {
                         let msg = match pam::verify_password(&user, pw) {
                             Ok(()) => LockMsg::PamOk { gen },
-                            Err(_) => LockMsg::PamErr { gen },
+                            Err(pam::PamAuthError::LockedOut(notice)) => LockMsg::PamErr {
+                                gen,
+                                message: notice,
+                            },
+                            Err(pam::PamAuthError::InvalidCredentials) => LockMsg::PamErr {
+                                gen,
+                                message: "Incorrect password".into(),
+                            },
+                            Err(pam::PamAuthError::Other(_)) => LockMsg::PamErr {
+                                gen,
+                                message: "Incorrect password".into(),
+                            },
                         };
                         let _ = tx_c.send(msg);
                     });

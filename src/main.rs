@@ -10,7 +10,7 @@ use std::cell::Cell;
 use std::process::ExitCode;
 use std::rc::Rc;
 
-use platform::session_lock::SessionLock;
+use platform::session_lock::{InstanceLock, InstanceLockStatus, SessionLock};
 use ui::build_app_ui;
 use ui::state::AppMode;
 
@@ -59,6 +59,16 @@ fn main() -> ExitCode {
     let kind = match parse_mode() {
         Ok(k) => k,
         Err(code) => return code,
+    };
+
+    // Keep an advisory flock for the full lifetime of `--lock` so `hypridle` + keybinds never race.
+    let _instance_lock = if kind == RunKind::Ui(AppMode::Lock) {
+        match InstanceLock::try_acquire() {
+            InstanceLockStatus::Acquired(guard) => Some(guard),
+            InstanceLockStatus::AlreadyRunning => return ExitCode::SUCCESS,
+        }
+    } else {
+        None
     };
 
     let app_id = match kind {

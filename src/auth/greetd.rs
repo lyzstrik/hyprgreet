@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use crate::auth::pam::{zeroize_bytes, zeroize_string};
+use crate::auth::pam::{extract_lockout_message, zeroize_bytes, zeroize_string};
 use crate::platform::sessions::{save_last_session_id, SessionEntry};
 
 const PASSWORD_ONLY_FLAG: &str = "/run/hyprgreet/password-only";
@@ -461,6 +461,7 @@ fn drive_auth_loop(
 ) -> AuthOutcome {
     let mut next_req = Some(initial_req);
     let mut had_fp_mismatch = false;
+    let mut pam_notices: Vec<String> = Vec::new();
 
     while let Some(req) = next_req.take() {
         match roundtrip(conn, &req) {
@@ -478,6 +479,9 @@ fn drive_auth_loop(
                 }
                 if lower.contains("cancel") {
                     return AuthOutcome::Cancelled;
+                }
+                if let Some(lockout) = extract_lockout_message(&pam_notices) {
+                    return AuthOutcome::Failed(lockout);
                 }
                 let msg = if error_type == "auth_error" {
                     "Incorrect password".into()
@@ -500,6 +504,9 @@ fn drive_auth_loop(
                 }
                 "info" | "error" => {
                     let raw = auth_message.trim();
+                    if !raw.is_empty() && pam_notices.len() < 8 {
+                        pam_notices.push(raw.into());
+                    }
                     let lower = raw.to_lowercase();
                     if fp_mode && lower.contains("timed out") {
                         next_req = Some(Request::PostAuthMessageResponse { response: None });

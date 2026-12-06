@@ -230,14 +230,14 @@ pub fn poll_lock_events(ui: Rc<SharedUi>, rx: Receiver<LockMsg>) {
                         ui_u.play_exit_then(move || ui_done.trigger_unlock());
                     });
                 }
-                LockMsg::PamErr { gen } => {
+                LockMsg::PamErr { gen, message } => {
                     if gen != ui.attempt_gen.get() {
                         continue;
                     }
                     ui.auth_busy.set(false);
                     ui.pw_entry.set_sensitive(true);
                     ui.pw_entry.set_text("");
-                    ui.set_status("Incorrect password", "error");
+                    ui.set_status(&message, "error");
                     ui.trigger_shake();
                     ui.pw_entry.grab_focus();
                 }

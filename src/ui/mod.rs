@@ -2,6 +2,7 @@ pub mod events;
 pub mod state;
 pub mod widgets;
 
+use gtk4::gdk;
 use gtk4::prelude::*;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -15,7 +16,7 @@ use crate::platform::sessions::{
 use crate::theme::Theme;
 
 use self::events::{attach_key_controller, poll_greetd_events, poll_lock_events};
-use self::state::{AppMode, LockMsg, SharedUi};
+use self::state::{AppMode, AuthMethod, LockMsg, SharedUi};
 use self::widgets::{
     build_keyboard_selector, build_power_controls, build_session_selector, make_background_overlay,
     make_clock_widgets,
@@ -65,7 +66,7 @@ pub fn build_app_ui(
     };
 
     let window = create_window(app, mode);
-    let ui = build_primary_window(
+    let (primary_overlay, ui) = build_primary_window(
         &window,
         mode,
         theme,
@@ -83,13 +84,69 @@ pub fn build_app_ui(
         poll_lock_events(Rc::clone(&ui), rx);
     }
 
-    present_for_mode(app, mode, window, ui, lock_opt, lock_authenticated);
+    present_for_mode(
+        app,
+        mode,
+        window,
+        primary_overlay,
+        ui,
+        lock_opt,
+        lock_authenticated,
+    );
+}
+
+struct LockMonitors {
+    primary: Option<(gdk::Monitor, gtk4::Window)>,
+    secondaries: Vec<(gdk::Monitor, gtk4::Window)>,
+    primary_overlay: gtk4::Overlay,
+    initial_window: Option<gtk4::Window>,
+}
+
+fn handle_monitor_invalidated(
+    monitors: &Rc<RefCell<LockMonitors>>,
+    dead: &gdk::Monitor,
+    ui: &Rc<SharedUi>,
+) {
+    // Extract widget moves under borrow, then perform GTK calls AFTER releasing the RefCell borrow
+    // so re-entrant GTK/Wayland signals can never trigger a double-borrow panic.
+    let promotion: Option<(gtk4::Window, gtk4::Window, gtk4::Overlay)> = {
+        let mut state = monitors.borrow_mut();
+        state.secondaries.retain(|(m, _)| m != dead);
+
+        let was_primary = state.primary.as_ref().is_some_and(|(m, _)| m == dead);
+        if !was_primary {
+            return;
+        }
+
+        let old_win = state.primary.take().map(|(_, w)| w);
+        let overlay = state.primary_overlay.clone();
+        if let Some((surv_mon, surv_win)) = state.secondaries.pop() {
+            state.primary = Some((surv_mon, surv_win.clone()));
+            old_win.map(|old| (old, surv_win, overlay))
+        } else {
+            drop(state);
+            if let Some(old) = old_win {
+                old.set_child(None::<&gtk4::Widget>);
+            }
+            return;
+        }
+    };
+
+    if let Some((old_win, surv_win, overlay)) = promotion {
+        old_win.set_child(None::<&gtk4::Widget>);
+        surv_win.set_child(Some(&overlay));
+        attach_key_controller(&surv_win, Rc::clone(ui));
+        if ui.method.get() == AuthMethod::Password {
+            ui.pw_entry.grab_focus();
+        }
+    }
 }
 
 fn present_for_mode(
     app: &gtk4::Application,
     mode: AppMode,
     window: gtk4::Window,
+    primary_overlay: gtk4::Overlay,
     ui: Rc<SharedUi>,
     lock_opt: Option<SessionLock>,
     lock_authenticated: Rc<Cell<bool>>,
@@ -97,38 +154,95 @@ fn present_for_mode(
     match mode {
         AppMode::Lock => {
             let lock = lock_opt.expect("SessionLock required in Lock mode");
+            // Keep an explicit application hold for the session-lock lifetime so disconnecting
+            // the last monitor (destroying the last GtkWindow) never causes GTK to exit while locked.
+            let app_hold = Rc::new(RefCell::new(Some(app.hold())));
+
             let (lock_u, auth_u) = (lock.clone(), Rc::clone(&lock_authenticated));
             *ui.on_unlock.borrow_mut() = Some(Box::new(move || {
                 auth_u.set(true);
                 lock_u.unlock();
             }));
 
-            let (app_u, ui_u) = (app.clone(), Rc::clone(&ui));
+            let monitors = Rc::new(RefCell::new(LockMonitors {
+                primary: None,
+                secondaries: Vec::new(),
+                primary_overlay,
+                initial_window: Some(window),
+            }));
+
+            let (app_u, ui_u, mon_u, hold_u) = (
+                app.clone(),
+                Rc::clone(&ui),
+                Rc::clone(&monitors),
+                Rc::clone(&app_hold),
+            );
             lock.connect_unlocked(move || {
                 ui_u.cancel_lock_fprint();
+                {
+                    let mut st = mon_u.borrow_mut();
+                    st.primary = None;
+                    st.secondaries.clear();
+                    st.initial_window = None;
+                }
+                hold_u.borrow_mut().take();
                 app_u.quit();
             });
 
-            let (app_f, ui_f) = (app.clone(), Rc::clone(&ui));
+            let (app_f, ui_f, hold_f) = (app.clone(), Rc::clone(&ui), Rc::clone(&app_hold));
             lock.connect_failed(move || {
                 eprintln!("hyprgreet: failed to acquire Wayland session lock");
                 ui_f.cancel_lock_fprint();
+                hold_f.borrow_mut().take();
                 app_f.quit();
             });
 
-            let first_slot = Rc::new(RefCell::new(Some(window)));
-            let (lock_m, app_m) = (lock.clone(), app.clone());
+            let (lock_m, app_m, ui_m, mon_m) = (
+                lock.clone(),
+                app.clone(),
+                Rc::clone(&ui),
+                Rc::clone(&monitors),
+            );
             lock.connect_monitor(move |monitor| {
-                if let Some(win) = first_slot.borrow_mut().take() {
-                    lock_m.assign_window_to_monitor(&win, &monitor);
-                } else {
-                    let sec = build_secondary_lock_window(&app_m);
-                    lock_m.assign_window_to_monitor(&sec, &monitor);
+                if !monitor.is_valid() {
+                    return;
+                }
+                let (mon_inv, ui_inv) = (Rc::clone(&mon_m), Rc::clone(&ui_m));
+                monitor.connect_invalidate(move |dead| {
+                    handle_monitor_invalidated(&mon_inv, dead, &ui_inv);
+                });
+
+                // Prepare and register the window under borrow, then release the RefCell borrow
+                // BEFORE calling GTK/Wayland `assign_window_to_monitor` to avoid re-entrant borrows.
+                let (win_to_assign, is_primary) = {
+                    let mut st = mon_m.borrow_mut();
+                    if st.primary.is_none() {
+                        let win = if let Some(initial) = st.initial_window.take() {
+                            initial
+                        } else {
+                            let fresh = create_window(&app_m, AppMode::Lock);
+                            fresh.set_child(Some(&st.primary_overlay));
+                            attach_key_controller(&fresh, Rc::clone(&ui_m));
+                            fresh
+                        };
+                        st.primary = Some((monitor.clone(), win.clone()));
+                        (win, true)
+                    } else {
+                        let sec = build_secondary_lock_window(&app_m);
+                        st.secondaries.push((monitor.clone(), sec.clone()));
+                        (sec, false)
+                    }
+                };
+
+                lock_m.assign_window_to_monitor(&win_to_assign, &monitor);
+                if is_primary && ui_m.method.get() == AuthMethod::Password {
+                    ui_m.pw_entry.grab_focus();
                 }
             });
 
             if !lock.lock() {
                 eprintln!("hyprgreet: compositor refused session lock");
+                app_hold.borrow_mut().take();
                 app.quit();
                 return;
             }
@@ -185,7 +299,7 @@ fn build_primary_window(
     initial_session_idx: usize,
     greetd: Option<GreetdClient>,
     lock_tx: Option<mpsc::Sender<LockMsg>>,
-) -> Rc<SharedUi> {
+) -> (gtk4::Overlay, Rc<SharedUi>) {
     let overlay = make_background_overlay();
     let root = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
     root.set_hexpand(true);
@@ -261,7 +375,7 @@ fn build_primary_window(
     window.set_child(Some(&overlay));
 
     wire_interactions(window, Rc::clone(&ui), user_btn_opt, auth_widgets.pw_submit);
-    ui
+    (overlay, ui)
 }
 
 fn build_bottom_bar(mode: AppMode, ui: Rc<SharedUi>) -> gtk4::CenterBox {

@@ -1,96 +1,22 @@
-use std::ffi::{CStr, CString};
-use std::os::raw::{c_char, c_int, c_uint, c_void};
-use std::ptr;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::Sender;
+use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::sync::Arc;
+use std::thread;
+use std::time::Duration;
 
-const DBUS_BUS_SYSTEM: c_int = 1;
-const DBUS_TYPE_STRING: c_int = b's' as c_int;
-const DBUS_TYPE_BOOLEAN: c_int = b'b' as c_int;
-const DBUS_TYPE_OBJECT_PATH: c_int = b'o' as c_int;
-const DBUS_TYPE_ARRAY: c_int = b'a' as c_int;
-const DBUS_TYPE_INVALID: c_int = 0;
+use zbus::blocking::connection::Builder as ConnectionBuilder;
+use zbus::blocking::{Connection, MessageIterator};
+use zbus::message::Type as MessageType;
+use zbus::names::OwnedUniqueName;
+use zbus::zvariant::OwnedObjectPath;
+use zbus::MatchRule;
 
-#[repr(C)]
-struct DBusConnection {
-    _opaque: [u8; 0],
-}
-
-#[repr(C)]
-struct DBusMessage {
-    _opaque: [u8; 0],
-}
-
-#[repr(C)]
-struct DBusError {
-    name: *const c_char,
-    message: *const c_char,
-    dummy1: c_uint,
-    padding1: *mut c_void,
-}
-
-#[repr(C)]
-struct DBusMessageIter {
-    dummy1: *mut c_void,
-    dummy2: *mut c_void,
-    dummy3: u32,
-    dummy4: c_int,
-    dummy5: c_int,
-    dummy6: c_int,
-    dummy7: c_int,
-    dummy8: c_int,
-    dummy9: c_int,
-    dummy10: c_int,
-    dummy11: c_int,
-    pad1: c_int,
-    pad2: *mut c_void,
-    pad3: *mut c_void,
-}
-
-extern "C" {
-    fn dbus_error_init(err: *mut DBusError);
-    fn dbus_error_free(err: *mut DBusError);
-    fn dbus_error_is_set(err: *const DBusError) -> c_int;
-    fn dbus_bus_get_private(bus_type: c_int, err: *mut DBusError) -> *mut DBusConnection;
-    fn dbus_connection_set_exit_on_disconnect(conn: *mut DBusConnection, exit: c_int);
-    fn dbus_connection_close(conn: *mut DBusConnection);
-    fn dbus_connection_unref(conn: *mut DBusConnection);
-    fn dbus_connection_send_with_reply_and_block(
-        conn: *mut DBusConnection,
-        msg: *mut DBusMessage,
-        timeout_ms: c_int,
-        err: *mut DBusError,
-    ) -> *mut DBusMessage;
-    fn dbus_connection_read_write(conn: *mut DBusConnection, timeout_ms: c_int) -> c_int;
-    fn dbus_connection_pop_message(conn: *mut DBusConnection) -> *mut DBusMessage;
-    fn dbus_bus_add_match(conn: *mut DBusConnection, rule: *const c_char, err: *mut DBusError);
-    fn dbus_message_new_method_call(
-        bus_name: *const c_char,
-        path: *const c_char,
-        iface: *const c_char,
-        method: *const c_char,
-    ) -> *mut DBusMessage;
-    fn dbus_message_unref(msg: *mut DBusMessage);
-    fn dbus_message_is_signal(
-        msg: *mut DBusMessage,
-        iface: *const c_char,
-        signal_name: *const c_char,
-    ) -> c_int;
-    fn dbus_message_get_sender(msg: *mut DBusMessage) -> *const c_char;
-    fn dbus_message_get_path(msg: *mut DBusMessage) -> *const c_char;
-    fn dbus_message_iter_init(msg: *mut DBusMessage, iter: *mut DBusMessageIter) -> c_int;
-    fn dbus_message_iter_init_append(msg: *mut DBusMessage, iter: *mut DBusMessageIter);
-    fn dbus_message_iter_append_basic(
-        iter: *mut DBusMessageIter,
-        arg_type: c_int,
-        value: *const c_void,
-    ) -> c_int;
-    fn dbus_message_iter_get_arg_type(iter: *mut DBusMessageIter) -> c_int;
-    fn dbus_message_iter_get_basic(iter: *mut DBusMessageIter, value: *mut c_void);
-    fn dbus_message_iter_next(iter: *mut DBusMessageIter) -> c_int;
-    fn dbus_message_iter_recurse(iter: *mut DBusMessageIter, sub: *mut DBusMessageIter);
-}
+const FPRINT_SERVICE: &str = "net.reactivated.Fprint";
+const MANAGER_PATH: &str = "/net/reactivated/Fprint/Manager";
+const MANAGER_IFACE: &str = "net.reactivated.Fprint.Manager";
+const DEVICE_IFACE: &str = "net.reactivated.Fprint.Device";
+const DBUS_SERVICE: &str = "org.freedesktop.DBus";
+const DBUS_PATH: &str = "/org/freedesktop/DBus";
 
 #[derive(Debug, Clone)]
 pub enum FprintEvent {
@@ -101,205 +27,106 @@ pub enum FprintEvent {
     Unavailable,
 }
 
-/// RAII guard for a private `DBusConnection` (always closed + unref'd on drop).
-struct ConnGuard(*mut DBusConnection);
-impl Drop for ConnGuard {
+enum BusSignal {
+    Verify(String, bool),
+    OwnerLost,
+}
+
+/// RAII guard ensuring `Device.Release` is always called once claimed.
+struct ClaimGuard<'a> {
+    conn: &'a Connection,
+    owner: &'a OwnedUniqueName,
+    dev: &'a OwnedObjectPath,
+}
+
+impl Drop for ClaimGuard<'_> {
     fn drop(&mut self) {
-        if !self.0.is_null() {
-            // SAFETY: Private connection owned exclusively by this guard.
-            unsafe {
-                dbus_connection_close(self.0);
-                dbus_connection_unref(self.0);
-            }
-        }
-    }
-}
-
-/// RAII guard for an owned `DBusMessage`.
-struct MsgGuard(*mut DBusMessage);
-impl Drop for MsgGuard {
-    fn drop(&mut self) {
-        if !self.0.is_null() {
-            // SAFETY: Message pointer owned exclusively by this guard.
-            unsafe { dbus_message_unref(self.0) };
-        }
-    }
-}
-
-/// RAII guard for a stack `DBusError` (always freed on drop).
-struct ErrGuard(DBusError);
-impl ErrGuard {
-    fn new() -> Self {
-        // SAFETY: `DBusError` is a plain C struct initialized by `dbus_error_init`.
-        unsafe {
-            let mut err: DBusError = std::mem::zeroed();
-            dbus_error_init(&mut err);
-            Self(err)
-        }
-    }
-    fn is_set(&self) -> bool {
-        // SAFETY: `self.0` was initialized by `dbus_error_init`.
-        unsafe { dbus_error_is_set(&self.0) != 0 }
-    }
-}
-impl Drop for ErrGuard {
-    fn drop(&mut self) {
-        // SAFETY: `self.0` is initialized and freed at most once on Drop.
-        unsafe { dbus_error_free(&mut self.0) };
-    }
-}
-
-fn call_dest_method(
-    conn: *mut DBusConnection,
-    dest: &str,
-    path: &str,
-    iface: &str,
-    method: &str,
-    str_arg: Option<&str>,
-) -> Result<MsgGuard, ()> {
-    let c_dest = CString::new(dest).map_err(|_| ())?;
-    let c_path = CString::new(path).map_err(|_| ())?;
-    let c_iface = CString::new(iface).map_err(|_| ())?;
-    let c_method = CString::new(method).map_err(|_| ())?;
-
-    // SAFETY: All CStrings are valid NUL-terminated pointers; `MsgGuard` ensures `msg` is freed.
-    unsafe {
-        let raw = dbus_message_new_method_call(
-            c_dest.as_ptr(),
-            c_path.as_ptr(),
-            c_iface.as_ptr(),
-            c_method.as_ptr(),
+        let _ = self.conn.call_method(
+            Some(self.owner.as_str()),
+            self.dev.as_str(),
+            Some(DEVICE_IFACE),
+            "Release",
+            &(),
         );
-        if raw.is_null() {
-            return Err(());
-        }
-        let msg = MsgGuard(raw);
-
-        if let Some(arg) = str_arg {
-            let c_arg = CString::new(arg).map_err(|_| ())?;
-            let mut iter: DBusMessageIter = std::mem::zeroed();
-            dbus_message_iter_init_append(msg.0, &mut iter);
-            let p = c_arg.as_ptr();
-            if dbus_message_iter_append_basic(
-                &mut iter,
-                DBUS_TYPE_STRING,
-                &p as *const _ as *const c_void,
-            ) == 0
-            {
-                return Err(());
-            }
-        }
-
-        let mut err = ErrGuard::new();
-        let reply = dbus_connection_send_with_reply_and_block(conn, msg.0, 5000, &mut err.0);
-        if err.is_set() || reply.is_null() {
-            return Err(());
-        }
-        Ok(MsgGuard(reply))
     }
 }
 
-fn call_method(
-    conn: *mut DBusConnection,
-    dest: &str,
-    path: &str,
-    iface: &str,
-    method: &str,
-    str_arg: Option<&str>,
-) -> Result<MsgGuard, ()> {
-    call_dest_method(conn, dest, path, iface, method, str_arg)
+fn get_default_device(conn: &Connection) -> Option<OwnedObjectPath> {
+    let reply = conn
+        .call_method(
+            Some(FPRINT_SERVICE),
+            MANAGER_PATH,
+            Some(MANAGER_IFACE),
+            "GetDefaultDevice",
+            &(),
+        )
+        .ok()?;
+    reply.body().deserialize().ok()
 }
 
-fn get_fprintd_owner(conn: *mut DBusConnection) -> Option<String> {
-    let reply = call_dest_method(
-        conn,
-        "org.freedesktop.DBus",
-        "/org/freedesktop/DBus",
-        "org.freedesktop.DBus",
-        "GetNameOwner",
-        Some("net.reactivated.Fprint"),
-    )
-    .ok()?;
-
-    // SAFETY: `reply.0` is a valid non-null `DBusMessage` owned by `reply`.
-    unsafe {
-        let mut iter: DBusMessageIter = std::mem::zeroed();
-        if dbus_message_iter_init(reply.0, &mut iter) != 0
-            && dbus_message_iter_get_arg_type(&mut iter) == DBUS_TYPE_STRING
-        {
-            let mut raw: *const c_char = ptr::null();
-            dbus_message_iter_get_basic(&mut iter, &mut raw as *mut _ as *mut c_void);
-            if !raw.is_null() {
-                let owner = CStr::from_ptr(raw).to_string_lossy().into_owned();
-                if owner.starts_with(':') && !owner.contains(['\'', ',']) {
-                    return Some(owner);
-                }
-            }
-        }
-    }
-    None
+fn get_fprintd_owner(conn: &Connection) -> Option<OwnedUniqueName> {
+    let reply = conn
+        .call_method(
+            Some(DBUS_SERVICE),
+            DBUS_PATH,
+            Some(DBUS_SERVICE),
+            "GetNameOwner",
+            &(FPRINT_SERVICE,),
+        )
+        .ok()?;
+    reply.body().deserialize().ok()
 }
 
-fn get_default_device(conn: *mut DBusConnection) -> Option<String> {
-    let reply = call_method(
-        conn,
-        "net.reactivated.Fprint",
-        "/net/reactivated/Fprint/Manager",
-        "net.reactivated.Fprint.Manager",
-        "GetDefaultDevice",
-        None,
-    )
-    .ok()?;
-
-    // SAFETY: `reply.0` is a valid non-null `DBusMessage` whose string pointer stays valid
-    // until `reply` is dropped at the end of this function.
-    unsafe {
-        let mut iter: DBusMessageIter = std::mem::zeroed();
-        if dbus_message_iter_init(reply.0, &mut iter) != 0
-            && dbus_message_iter_get_arg_type(&mut iter) == DBUS_TYPE_OBJECT_PATH
-        {
-            let mut raw: *const c_char = ptr::null();
-            dbus_message_iter_get_basic(&mut iter, &mut raw as *mut _ as *mut c_void);
-            if !raw.is_null() {
-                let path = CStr::from_ptr(raw).to_string_lossy().into_owned();
-                if path.starts_with('/') && !path.contains(['\'', ',']) {
-                    return Some(path);
-                }
-            }
-        }
-    }
-    None
-}
-
-fn has_enrolled_fingers(conn: *mut DBusConnection, owner: &str, dev: &str, user: &str) -> bool {
-    let Ok(reply) = call_method(
-        conn,
-        owner,
-        dev,
-        "net.reactivated.Fprint.Device",
+fn has_enrolled_fingers(
+    conn: &Connection,
+    owner: &OwnedUniqueName,
+    dev: &OwnedObjectPath,
+    user: &str,
+) -> bool {
+    conn.call_method(
+        Some(owner.as_str()),
+        dev.as_str(),
+        Some(DEVICE_IFACE),
         "ListEnrolledFingers",
-        Some(user),
-    ) else {
-        return false;
-    };
-
-    // SAFETY: `reply.0` is a valid `DBusMessage` owned by `reply`.
-    unsafe {
-        let mut iter: DBusMessageIter = std::mem::zeroed();
-        if dbus_message_iter_init(reply.0, &mut iter) != 0
-            && dbus_message_iter_get_arg_type(&mut iter) == DBUS_TYPE_ARRAY
-        {
-            let mut sub: DBusMessageIter = std::mem::zeroed();
-            dbus_message_iter_recurse(&mut iter, &mut sub);
-            return dbus_message_iter_get_arg_type(&mut sub) != DBUS_TYPE_INVALID;
-        }
-    }
-    false
+        &(user,),
+    )
+    .ok()
+    .and_then(|r| r.body().deserialize::<Vec<String>>().ok())
+    .is_some_and(|fingers| !fingers.is_empty())
 }
 
-/// Runs asynchronous D-Bus `fprintd` verification for `--lock` until match, `max_tries`, or cancel.
-/// Pins the unique bus owner of `net.reactivated.Fprint` and verifies both signal sender and path
-/// so unprivileged peers on the system bus cannot spoof `VerifyStatus` signals.
+fn call_device(
+    conn: &Connection,
+    owner: &OwnedUniqueName,
+    dev: &OwnedObjectPath,
+    method: &str,
+    arg: Option<&str>,
+) -> bool {
+    match arg {
+        Some(s) => conn
+            .call_method(
+                Some(owner.as_str()),
+                dev.as_str(),
+                Some(DEVICE_IFACE),
+                method,
+                &(s,),
+            )
+            .is_ok(),
+        None => conn
+            .call_method(
+                Some(owner.as_str()),
+                dev.as_str(),
+                Some(DEVICE_IFACE),
+                method,
+                &(),
+            )
+            .is_ok(),
+    }
+}
+
+/// Runs pure-Rust `zbus` D-Bus `fprintd` verification for `--lock` until match, `max_tries`, or cancel.
+/// Pins the unique bus owner of `net.reactivated.Fprint`, bounds method calls with a 5s timeout,
+/// watches `NameOwnerChanged` for daemon loss, and verifies signal sender and object path.
 pub fn run_verify_loop(
     user: String,
     max_tries: u8,
@@ -309,102 +136,141 @@ pub fn run_verify_loop(
     if max_tries == 0 {
         return;
     }
-    const IFACE: &str = "net.reactivated.Fprint.Device";
 
-    let conn = {
-        let mut err = ErrGuard::new();
-        // SAFETY: Opens a private system bus connection dedicated to this worker thread.
-        let raw = unsafe { dbus_bus_get_private(DBUS_BUS_SYSTEM, &mut err.0) };
-        if err.is_set() || raw.is_null() {
-            let _ = tx.send(FprintEvent::Unavailable);
-            return;
-        }
-        // SAFETY: `raw` is non-null and exclusively owned by `ConnGuard`.
-        unsafe { dbus_connection_set_exit_on_disconnect(raw, 0) };
-        ConnGuard(raw)
-    };
-
-    // Calling GetDefaultDevice first activates `fprintd` on demand if it is not yet running.
-    let Some(dev) = get_default_device(conn.0) else {
+    let Ok(conn) = ConnectionBuilder::system()
+        .map(|b| b.method_timeout(Duration::from_secs(5)))
+        .and_then(|b| b.build())
+    else {
         let _ = tx.send(FprintEvent::Unavailable);
         return;
     };
-    let Some(owner) = get_fprintd_owner(conn.0) else {
+
+    // Calling GetDefaultDevice first triggers D-Bus auto-activation if fprintd is idle.
+    let Some(dev) = get_default_device(&conn) else {
         let _ = tx.send(FprintEvent::Unavailable);
         return;
     };
-    if !has_enrolled_fingers(conn.0, &owner, &dev, &user) {
+    let Some(owner) = get_fprintd_owner(&conn) else {
+        let _ = tx.send(FprintEvent::Unavailable);
+        return;
+    };
+    if !has_enrolled_fingers(&conn, &owner, &dev, &user) {
         let _ = tx.send(FprintEvent::Unavailable);
         return;
     }
 
-    let Ok(rule) = CString::new(format!(
-        "type='signal',sender='{owner}',interface='{IFACE}',member='VerifyStatus',path='{dev}'"
-    )) else {
+    let Ok(verify_rule) = MatchRule::builder()
+        .msg_type(MessageType::Signal)
+        .sender(owner.as_str())
+        .and_then(|b| b.interface(DEVICE_IFACE))
+        .and_then(|b| b.member("VerifyStatus"))
+        .and_then(|b| b.path(dev.as_str()))
+        .map(|b| b.build())
+    else {
         let _ = tx.send(FprintEvent::Unavailable);
         return;
     };
-    {
-        let mut err = ErrGuard::new();
-        // SAFETY: `conn.0` and `rule` are valid for the duration of `dbus_bus_add_match`.
-        unsafe { dbus_bus_add_match(conn.0, rule.as_ptr(), &mut err.0) };
-        if err.is_set() {
-            let _ = tx.send(FprintEvent::Unavailable);
-            return;
-        }
-    }
 
-    if call_method(conn.0, &owner, &dev, IFACE, "Claim", Some(&user)).is_err() {
+    let Ok(owner_rule) = MatchRule::builder()
+        .msg_type(MessageType::Signal)
+        .sender(DBUS_SERVICE)
+        .and_then(|b| b.interface(DBUS_SERVICE))
+        .and_then(|b| b.member("NameOwnerChanged"))
+        .and_then(|b| b.path(DBUS_PATH))
+        .and_then(|b| b.arg(0, FPRINT_SERVICE))
+        .map(|b| b.build())
+    else {
+        let _ = tx.send(FprintEvent::Unavailable);
+        return;
+    };
+
+    let Ok(verify_iter) = MessageIterator::for_match_rule(verify_rule, &conn, Some(16)) else {
+        let _ = tx.send(FprintEvent::Unavailable);
+        return;
+    };
+    let Ok(owner_iter) = MessageIterator::for_match_rule(owner_rule, &conn, Some(4)) else {
+        let _ = tx.send(FprintEvent::Unavailable);
+        return;
+    };
+
+    if !call_device(&conn, &owner, &dev, "Claim", Some(&user)) {
         let _ = tx.send(FprintEvent::Unavailable);
         return;
     }
 
-    let iface_c = CString::new(IFACE).unwrap();
-    let sig_c = CString::new("VerifyStatus").unwrap();
-    let mut remaining = max_tries;
+    // Forward signals onto one channel so the main worker reacts to `cancel` within 50ms
+    // and exits cleanly if `fprintd` crashes or loses ownership.
+    let (sig_tx, sig_rx) = mpsc::channel::<BusSignal>();
 
-    'outer: while remaining > 0 && !cancel.load(Ordering::Relaxed) {
-        if call_method(conn.0, &owner, &dev, IFACE, "VerifyStart", Some("any")).is_err() {
-            let _ = tx.send(FprintEvent::Unavailable);
-            break;
-        }
-        if remaining == max_tries {
-            let _ = tx.send(FprintEvent::Ready);
-        }
-
-        loop {
-            if cancel.load(Ordering::Relaxed) {
-                let _ = call_method(conn.0, &owner, &dev, IFACE, "VerifyStop", None);
-                break 'outer;
+    let (sig_tx_v, owner_v, dev_v) = (sig_tx.clone(), owner.clone(), dev.clone());
+    let verify_reader = thread::spawn(move || {
+        for msg in verify_iter.flatten() {
+            if let Some((status, done)) = parse_verify_signal(&msg, &owner_v, &dev_v) {
+                if sig_tx_v.send(BusSignal::Verify(status, done)).is_err() {
+                    break;
+                }
             }
-            // SAFETY: `conn.0` is live and exclusively used by this thread.
-            if unsafe { dbus_connection_read_write(conn.0, 50) } == 0 {
+        }
+    });
+
+    let owner_w = owner.clone();
+    let owner_reader = thread::spawn(move || {
+        for msg in owner_iter.flatten() {
+            if let Ok((name, old_owner, new_owner)) =
+                msg.body().deserialize::<(String, String, String)>()
+            {
+                if name == FPRINT_SERVICE
+                    && old_owner == owner_w.as_str()
+                    && new_owner != owner_w.as_str()
+                {
+                    let _ = sig_tx.send(BusSignal::OwnerLost);
+                    break;
+                }
+            }
+        }
+    });
+
+    {
+        let _claim_guard = ClaimGuard {
+            conn: &conn,
+            owner: &owner,
+            dev: &dev,
+        };
+        let mut remaining = max_tries;
+
+        'outer: while remaining > 0 && !cancel.load(Ordering::Relaxed) {
+            if !call_device(&conn, &owner, &dev, "VerifyStart", Some("any")) {
                 let _ = tx.send(FprintEvent::Unavailable);
-                break 'outer;
+                break;
+            }
+            if remaining == max_tries {
+                let _ = tx.send(FprintEvent::Ready);
             }
 
             loop {
-                // SAFETY: Pops the next queued owned `DBusMessage`, or NULL if empty.
-                let raw_msg = unsafe { dbus_connection_pop_message(conn.0) };
-                if raw_msg.is_null() {
-                    break;
+                if cancel.load(Ordering::Relaxed) {
+                    let _ = call_device(&conn, &owner, &dev, "VerifyStop", None);
+                    break 'outer;
                 }
-                let msg = MsgGuard(raw_msg);
-                let Some((status, done)) =
-                    parse_verify_signal(msg.0, &iface_c, &sig_c, &owner, &dev)
-                else {
-                    continue;
+
+                let (status, done) = match sig_rx.recv_timeout(Duration::from_millis(50)) {
+                    Ok(BusSignal::Verify(s, d)) => (s, d),
+                    Ok(BusSignal::OwnerLost) | Err(RecvTimeoutError::Disconnected) => {
+                        let _ = tx.send(FprintEvent::Unavailable);
+                        break 'outer;
+                    }
+                    Err(RecvTimeoutError::Timeout) => continue,
                 };
 
                 match status.as_str() {
                     "verify-match" if done => {
-                        let _ = call_method(conn.0, &owner, &dev, IFACE, "VerifyStop", None);
+                        let _ = call_device(&conn, &owner, &dev, "VerifyStop", None);
                         let _ = tx.send(FprintEvent::Match);
                         break 'outer;
                     }
                     "verify-no-match" => {
                         remaining = remaining.saturating_sub(1);
-                        let _ = call_method(conn.0, &owner, &dev, IFACE, "VerifyStop", None);
+                        let _ = call_device(&conn, &owner, &dev, "VerifyStop", None);
                         let _ = tx.send(FprintEvent::NoMatch { remaining });
                         if remaining == 0 {
                             break 'outer;
@@ -423,12 +289,12 @@ pub fn run_verify_loop(
                         };
                         let _ = tx.send(FprintEvent::Retry(hint.into()));
                         if done {
-                            let _ = call_method(conn.0, &owner, &dev, IFACE, "VerifyStop", None);
+                            let _ = call_device(&conn, &owner, &dev, "VerifyStop", None);
                             continue 'outer;
                         }
                     }
                     _ => {
-                        let _ = call_method(conn.0, &owner, &dev, IFACE, "VerifyStop", None);
+                        let _ = call_device(&conn, &owner, &dev, "VerifyStop", None);
                         let _ = tx.send(FprintEvent::Unavailable);
                         break 'outer;
                     }
@@ -437,52 +303,32 @@ pub fn run_verify_loop(
         }
     }
 
-    let _ = call_method(conn.0, &owner, &dev, IFACE, "Release", None);
+    drop(sig_rx);
+    let _ = conn.close();
+    let _ = verify_reader.join();
+    let _ = owner_reader.join();
 }
 
 fn parse_verify_signal(
-    msg: *mut DBusMessage,
-    iface_c: &CStr,
-    sig_c: &CStr,
-    expected_sender: &str,
-    expected_path: &str,
+    msg: &zbus::Message,
+    expected_sender: &OwnedUniqueName,
+    expected_path: &OwnedObjectPath,
 ) -> Option<(String, bool)> {
-    // SAFETY: `msg` is a valid non-null `DBusMessage` owned by the caller's `MsgGuard`.
-    unsafe {
-        if dbus_message_is_signal(msg, iface_c.as_ptr(), sig_c.as_ptr()) == 0 {
-            return None;
-        }
-        let sender_raw = dbus_message_get_sender(msg);
-        if sender_raw.is_null() || CStr::from_ptr(sender_raw).to_str().ok()? != expected_sender {
-            return None;
-        }
-        let path_raw = dbus_message_get_path(msg);
-        if path_raw.is_null() || CStr::from_ptr(path_raw).to_str().ok()? != expected_path {
-            return None;
-        }
-        let mut iter: DBusMessageIter = std::mem::zeroed();
-        if dbus_message_iter_init(msg, &mut iter) == 0
-            || dbus_message_iter_get_arg_type(&mut iter) != DBUS_TYPE_STRING
-        {
-            return None;
-        }
-        let mut raw: *const c_char = ptr::null();
-        dbus_message_iter_get_basic(&mut iter, &mut raw as *mut _ as *mut c_void);
-        if raw.is_null() {
-            return None;
-        }
-        let status = CStr::from_ptr(raw).to_string_lossy().into_owned();
-
-        if dbus_message_iter_next(&mut iter) == 0
-            || dbus_message_iter_get_arg_type(&mut iter) != DBUS_TYPE_BOOLEAN
-        {
-            return None;
-        }
-        let mut done: c_uint = 0;
-        dbus_message_iter_get_basic(&mut iter, &mut done as *mut _ as *mut c_void);
-        if dbus_message_iter_next(&mut iter) != 0 {
-            return None;
-        }
-        Some((status, done != 0))
+    let hdr = msg.header();
+    if hdr.message_type() != MessageType::Signal {
+        return None;
     }
+    if hdr.sender().map(|s| s.as_str()) != Some(expected_sender.as_str()) {
+        return None;
+    }
+    if hdr.path().map(|p| p.as_str()) != Some(expected_path.as_str()) {
+        return None;
+    }
+    if hdr.interface().map(|i| i.as_str()) != Some(DEVICE_IFACE) {
+        return None;
+    }
+    if hdr.member().map(|m| m.as_str()) != Some("VerifyStatus") {
+        return None;
+    }
+    msg.body().deserialize::<(String, bool)>().ok()
 }
