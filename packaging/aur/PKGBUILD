@@ -21,6 +21,7 @@ provides=("$_pkgname")
 conflicts=("$_pkgname")
 install=hyprgreet-git.install
 backup=('etc/pam.d/hyprgreet-lock')
+options=('!lto' '!debug')
 source=("$_pkgname::git+$url.git")
 sha256sums=('SKIP')
 
