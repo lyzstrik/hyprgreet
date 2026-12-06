@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# Syncs the current user's wayle palette, avatar (~/.face), and blurred wallpaper
-# into /var/cache/hyprgreet/ so both --greeter (user greeter) and --lock share
-# the exact same live theme and visuals.
+# Syncs the current user's wayle palette, avatar (~/.face), blurred wallpaper, and
+# keyboard layouts into /var/cache/hyprgreet/ using private mktemp staging.
 set -euo pipefail
 
 CACHE_DIR="/var/cache/hyprgreet"
@@ -9,29 +8,38 @@ WAYLE_CFG="${XDG_CONFIG_HOME:-$HOME/.config}/wayle/config.toml"
 AVATAR_SRC="${1:-$HOME/.face}"
 WALL_ARG="${2:-}"
 
-mkdir -p "$CACHE_DIR" 2>/dev/null || true
-if [ ! -w "$CACHE_DIR" ]; then
-    echo "hyprgreet-sync: $CACHE_DIR is not writable by $(id -un)" >&2
+if [ ! -d "$CACHE_DIR" ] || [ ! -w "$CACHE_DIR" ] || [ -L "$CACHE_DIR" ]; then
+    echo "hyprgreet-sync: $CACHE_DIR is not a writable directory for $(id -un)" >&2
     exit 1
 fi
 
+STAGE=$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/hyprgreet-sync.XXXXXX")
+trap 'rm -rf "$STAGE"' EXIT
+
+publish_file() {
+    local src="$1"
+    local dst="$CACHE_DIR/$2"
+    [ -L "$dst" ] && rm -f "$dst"
+    chmod 0644 "$src"
+    mv -f "$src" "$dst"
+}
+
 # 1. Theme palette from wayle
 if [ -f "$WAYLE_CFG" ]; then
-    cp -f "$WAYLE_CFG" "$CACHE_DIR/theme.toml.tmp"
-    chmod 0644 "$CACHE_DIR/theme.toml.tmp"
-    mv -f "$CACHE_DIR/theme.toml.tmp" "$CACHE_DIR/theme.toml"
+    cp -f "$WAYLE_CFG" "$STAGE/theme.toml"
+    publish_file "$STAGE/theme.toml" "theme.toml"
 fi
 
 # 2. Profile avatar (~/.face) -> 256x256 square PNG
 if [ -f "$AVATAR_SRC" ]; then
     if command -v magick >/dev/null 2>&1; then
-        magick "$AVATAR_SRC" -auto-orient -resize 256x256^ -gravity center -extent 256x256 \
-            "$CACHE_DIR/avatar.png.tmp"
+        magick -limit memory 128MiB -limit map 256MiB "$AVATAR_SRC" \
+            -auto-orient -resize 256x256^ -gravity center -extent 256x256 \
+            "$STAGE/avatar.png"
     else
-        cp -f "$AVATAR_SRC" "$CACHE_DIR/avatar.png.tmp"
+        cp -f "$AVATAR_SRC" "$STAGE/avatar.png"
     fi
-    chmod 0644 "$CACHE_DIR/avatar.png.tmp"
-    mv -f "$CACHE_DIR/avatar.png.tmp" "$CACHE_DIR/avatar.png"
+    publish_file "$STAGE/avatar.png" "avatar.png"
 fi
 
 # 3. Current wallpaper (explicit arg -> wayle -> awww -> swww -> hypr wallpaper dir)
@@ -57,13 +65,13 @@ fi
 
 if [ -n "$WALL_PATH" ] && [ -f "$WALL_PATH" ]; then
     if command -v magick >/dev/null 2>&1; then
-        magick "$WALL_PATH" -auto-orient -resize 1920x1080^ -gravity center -extent 1920x1080 \
-            -scale 25% -blur 0x7 -resize 1920x1080! "$CACHE_DIR/wallpaper-blur.png.tmp"
+        magick -limit memory 256MiB -limit map 512MiB "$WALL_PATH" \
+            -auto-orient -resize 1920x1080^ -gravity center -extent 1920x1080 \
+            -scale 25% -blur 0x7 -resize 1920x1080! "$STAGE/wallpaper-blur.png"
     else
-        cp -f "$WALL_PATH" "$CACHE_DIR/wallpaper-blur.png.tmp"
+        cp -f "$WALL_PATH" "$STAGE/wallpaper-blur.png"
     fi
-    chmod 0644 "$CACHE_DIR/wallpaper-blur.png.tmp"
-    mv -f "$CACHE_DIR/wallpaper-blur.png.tmp" "$CACHE_DIR/wallpaper-blur.png"
+    publish_file "$STAGE/wallpaper-blur.png" "wallpaper-blur.png"
 fi
 
 # 4. Keyboard layouts from Hyprland -> shared cache for greeter
@@ -74,7 +82,6 @@ if command -v hyprctl >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
         | head -n1 || true)
 fi
 if [ -n "$KB_LAYOUTS" ]; then
-    printf '%s\n' "$KB_LAYOUTS" > "$CACHE_DIR/kb-layouts.tmp"
-    chmod 0644 "$CACHE_DIR/kb-layouts.tmp"
-    mv -f "$CACHE_DIR/kb-layouts.tmp" "$CACHE_DIR/kb-layouts"
+    printf '%s\n' "$KB_LAYOUTS" > "$STAGE/kb-layouts"
+    publish_file "$STAGE/kb-layouts" "kb-layouts"
 fi

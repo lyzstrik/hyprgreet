@@ -1,0 +1,18 @@
+# hyprgreet theme palette (compatible with wayle styling.palette)
+# Override by placing your own theme.toml + style.css in ~/.config/hyprgreet/
+# or by creating ~/.config/hyprgreet/themes/<name>/ and setting HYPRGREET_THEME=<name>.
+
+[general]
+font-sans = "JetBrainsMono Nerd Font"
+
+[styling.palette]
+bg = "#1e1f22"
+surface = "#282c34"
+elevated = "#26282b"
+fg = "#d1d5db"
+fg-muted = "#8b92a5"
+primary = "#457d58"
+red = "#d97377"
+yellow = "#d9ad6c"
+green = "#528b66"
+blue = "#6c9ce6"

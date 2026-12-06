@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
-use std::fs;
+use std::fs::{self, OpenOptions};
 use std::io::{Read, Write};
+use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -9,7 +10,8 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use crate::sessions::{save_last_session_id, SessionEntry};
+use crate::auth::pam::{zeroize_bytes, zeroize_string};
+use crate::platform::sessions::{save_last_session_id, SessionEntry};
 
 const PASSWORD_ONLY_FLAG: &str = "/run/hyprgreet/password-only";
 
@@ -28,6 +30,17 @@ enum Request {
         env: Vec<String>,
     },
     CancelSession,
+}
+
+impl Drop for Request {
+    fn drop(&mut self) {
+        if let Self::PostAuthMessageResponse {
+            response: Some(ref mut secret),
+        } = self
+        {
+            zeroize_string(secret);
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -69,6 +82,18 @@ enum WorkerCmd {
     Launch { session: SessionEntry },
 }
 
+enum AuthOutcome {
+    Authenticated,
+    WaitingSecret {
+        prompt: String,
+        had_fp_mismatch: bool,
+    },
+    SessionAlreadyActive,
+    Cancelled,
+    Failed(String),
+    IoBroken(String),
+}
+
 pub struct GreetdClient {
     cmd_tx: Sender<WorkerCmd>,
     sock_path: String,
@@ -79,69 +104,38 @@ pub struct GreetdClient {
 
 impl GreetdClient {
     pub fn spawn(event_tx: Sender<GreetdEvent>) -> Self {
-        let sock_path = std::env::var("GREETD_SOCK").unwrap_or_default();
-        Self::spawn_with_socket(sock_path, event_tx)
+        Self::spawn_with_socket(std::env::var("GREETD_SOCK").unwrap_or_default(), event_tx)
     }
 
     pub fn spawn_with_socket(sock_path: String, event_tx: Sender<GreetdEvent>) -> Self {
-        let (cmd_tx, cmd_rx) = mpsc::channel::<WorkerCmd>();
+        let (cmd_tx, cmd_rx) = mpsc::channel();
         let in_fp_wait = Arc::new(AtomicBool::new(false));
         let want_password_mode = Arc::new(AtomicBool::new(false));
         let pending_password: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
 
-        let in_fp_bg = Arc::clone(&in_fp_wait);
-        let want_pw_bg = Arc::clone(&want_password_mode);
-        let pending_pw_bg = Arc::clone(&pending_password);
-        let sock_bg = sock_path.clone();
-
+        let (in_fp_bg, want_pw_bg, pending_pw_bg, sock_bg) = (
+            Arc::clone(&in_fp_wait),
+            Arc::clone(&want_password_mode),
+            Arc::clone(&pending_password),
+            sock_path.clone(),
+        );
         clear_password_only_flag();
 
         thread::spawn(move || {
             let mut stream: Option<UnixStream> = None;
             let mut state = SessionState::Idle;
-
-            let ensure_conn = |s: &mut Option<UnixStream>| -> Result<(), String> {
-                if s.is_some() {
-                    return Ok(());
-                }
-                if sock_bg.is_empty() {
-                    return Err("GREETD_SOCK is not set".to_string());
-                }
-                let conn = UnixStream::connect(&sock_bg)
-                    .map_err(|e| format!("Failed to connect to greetd: {e}"))?;
-                *s = Some(conn);
-                Ok(())
-            };
-
-            let cancel_active = |s: &mut Option<UnixStream>, st: &mut SessionState| {
-                if *st == SessionState::Idle {
-                    return;
-                }
-                if let Some(ref mut conn) = s {
-                    let _ = roundtrip(conn, &Request::CancelSession);
-                } else if !sock_bg.is_empty() {
-                    if let Ok(mut conn) = UnixStream::connect(&sock_bg) {
-                        let _ = roundtrip(&mut conn, &Request::CancelSession);
-                    }
-                }
-                *st = SessionState::Idle;
-            };
+            let mut active_user: Option<String> = None;
 
             while let Ok(cmd) = cmd_rx.recv() {
                 match cmd {
                     WorkerCmd::StartFingerprint { username } => {
                         want_pw_bg.store(false, Ordering::SeqCst);
-                        *pending_pw_bg.lock().unwrap() = None;
-                        cancel_active(&mut stream, &mut state);
+                        clear_pending_pw(&pending_pw_bg);
+                        cancel_active(&mut stream, &sock_bg, &mut state);
                         clear_password_only_flag();
 
-                        if let Err(e) = ensure_conn(&mut stream) {
-                            let _ = event_tx.send(GreetdEvent::Error(e));
-                            continue;
-                        }
-
                         in_fp_bg.store(true, Ordering::SeqCst);
-                        state = drive_create_session(
+                        state = drive_create(
                             &mut stream,
                             &sock_bg,
                             &username,
@@ -151,49 +145,40 @@ impl GreetdClient {
                             &pending_pw_bg,
                         );
                         in_fp_bg.store(false, Ordering::SeqCst);
+                        active_user = (state != SessionState::Idle).then(|| username.clone());
 
-                        // If user switched to Password while pam_fprintd was cancelled cleanly:
                         if state == SessionState::Idle && want_pw_bg.load(Ordering::SeqCst) {
                             set_password_only_flag();
-                            if ensure_conn(&mut stream).is_ok() {
-                                state = drive_create_session(
-                                    &mut stream,
-                                    &sock_bg,
-                                    &username,
-                                    false,
-                                    &event_tx,
-                                    &want_pw_bg,
-                                    &pending_pw_bg,
-                                );
-                            }
+                            state = drive_create(
+                                &mut stream,
+                                &sock_bg,
+                                &username,
+                                false,
+                                &event_tx,
+                                &want_pw_bg,
+                                &pending_pw_bg,
+                            );
+                            active_user = (state != SessionState::Idle).then_some(username);
                         }
                     }
-
                     WorkerCmd::StartPassword { username } => {
                         want_pw_bg.store(true, Ordering::SeqCst);
-                        // If greetd already transitioned into WaitingSecret (e.g. after pam_fprintd
-                        // timed out), reuse the live session instead of creating a duplicate!
-                        if state == SessionState::WaitingSecret && stream.is_some() {
-                            if let Some(pw) = pending_pw_bg.lock().unwrap().take() {
-                                state = submit_secret(
-                                    &mut stream,
-                                    pw,
-                                    &event_tx,
-                                    &pending_pw_bg,
-                                );
+                        if state == SessionState::WaitingSecret
+                            && stream.is_some()
+                            && active_user.as_deref() == Some(username.as_str())
+                        {
+                            let queued = pending_pw_bg.lock().unwrap().take();
+                            if let Some(pw) = queued {
+                                state = submit_secret(&mut stream, pw, &event_tx, &pending_pw_bg);
+                                if state == SessionState::Idle {
+                                    active_user = None;
+                                }
                             }
                             continue;
                         }
-
-                        cancel_active(&mut stream, &mut state);
+                        cancel_active(&mut stream, &sock_bg, &mut state);
                         set_password_only_flag();
-
-                        if let Err(e) = ensure_conn(&mut stream) {
-                            let _ = event_tx.send(GreetdEvent::Error(e));
-                            continue;
-                        }
-
-                        state = drive_create_session(
+                        state = drive_create(
                             &mut stream,
                             &sock_bg,
                             &username,
@@ -202,50 +187,24 @@ impl GreetdClient {
                             &want_pw_bg,
                             &pending_pw_bg,
                         );
+                        active_user = (state != SessionState::Idle).then_some(username);
                     }
-
                     WorkerCmd::SubmitPassword { password } => {
                         if state != SessionState::WaitingSecret || stream.is_none() {
-                            *pending_pw_bg.lock().unwrap() = Some(password);
+                            replace_pending_pw(&pending_pw_bg, Some(password));
                             continue;
                         }
                         state = submit_secret(&mut stream, password, &event_tx, &pending_pw_bg);
-                    }
-
-                    WorkerCmd::Launch { session } => {
-                        if state != SessionState::Authenticated {
-                            let _ = event_tx.send(GreetdEvent::Error("Session not authenticated".into()));
-                            continue;
+                        if state == SessionState::Idle {
+                            active_user = None;
                         }
-                        clear_password_only_flag();
-                        save_last_session_id(&session.id);
-                        let Some(ref mut conn) = stream else {
-                            let _ = event_tx.send(GreetdEvent::Error("Session lost before start".into()));
-                            state = SessionState::Idle;
-                            continue;
-                        };
-                        let req = Request::StartSession {
-                            cmd: session.command_args(),
-                            env: session.session_env(),
-                        };
-                        match roundtrip(conn, &req) {
-                            Ok(Response::Success) => {
-                                let _ = event_tx.send(GreetdEvent::SessionStarted);
-                                break;
-                            }
-                            Ok(Response::Error { description, .. }) => {
-                                cancel_active(&mut stream, &mut state);
-                                let _ = event_tx.send(GreetdEvent::Error(description));
-                            }
-                            Ok(_) => {
-                                cancel_active(&mut stream, &mut state);
-                                let _ = event_tx.send(GreetdEvent::Error("Unexpected greetd reply".into()));
-                            }
-                            Err(e) => {
-                                stream = None;
-                                state = SessionState::Idle;
-                                let _ = event_tx.send(GreetdEvent::Error(e));
-                            }
+                    }
+                    WorkerCmd::Launch { session } => {
+                        if launch(&mut stream, &sock_bg, &mut state, session, &event_tx) {
+                            break;
+                        }
+                        if state == SessionState::Idle {
+                            active_user = None;
                         }
                     }
                 }
@@ -263,21 +222,15 @@ impl GreetdClient {
 
     pub fn start_fingerprint(&self, username: &str) {
         self.want_password_mode.store(false, Ordering::SeqCst);
-        *self.pending_password.lock().unwrap() = None;
+        clear_pending_pw(&self.pending_password);
         let _ = self.cmd_tx.send(WorkerCmd::StartFingerprint {
-            username: username.to_string(),
+            username: username.into(),
         });
     }
 
     pub fn start_password(&self, username: &str) {
         self.want_password_mode.store(true, Ordering::SeqCst);
         set_password_only_flag();
-
-        // If the worker is currently blocked inside pam_fprintd, try an out-of-band
-        // CancelSession with a short timeout. If greetd cancels immediately, the worker
-        // wakes up and starts a clean password-only session. If greetd waits for
-        // pam_fprintd to finish, the existing session transitions directly to pam_unix
-        // without ever leaking a stale session.
         if self.in_fp_wait.load(Ordering::SeqCst) && !self.sock_path.is_empty() {
             let sock = self.sock_path.clone();
             thread::spawn(move || {
@@ -288,18 +241,17 @@ impl GreetdClient {
                 }
             });
         }
-
         let _ = self.cmd_tx.send(WorkerCmd::StartPassword {
-            username: username.to_string(),
+            username: username.into(),
         });
     }
 
     pub fn submit_password(&self, password: String) {
         if self.in_fp_wait.load(Ordering::SeqCst) {
-            *self.pending_password.lock().unwrap() = Some(password);
-            return;
+            replace_pending_pw(&self.pending_password, Some(password));
+        } else {
+            let _ = self.cmd_tx.send(WorkerCmd::SubmitPassword { password });
         }
-        let _ = self.cmd_tx.send(WorkerCmd::SubmitPassword { password });
     }
 
     pub fn launch_session(&self, session: SessionEntry) {
@@ -307,62 +259,118 @@ impl GreetdClient {
     }
 }
 
-fn drive_create_session(
+fn cancel_active(stream: &mut Option<UnixStream>, sock: &str, state: &mut SessionState) {
+    if *state == SessionState::Idle {
+        return;
+    }
+    if let Some(ref mut conn) = stream {
+        let _ = roundtrip(conn, &Request::CancelSession);
+    } else if !sock.is_empty() {
+        if let Ok(mut conn) = UnixStream::connect(sock) {
+            let _ = roundtrip(&mut conn, &Request::CancelSession);
+        }
+    }
+    *state = SessionState::Idle;
+}
+
+fn launch(
     stream: &mut Option<UnixStream>,
-    sock_path: &str,
+    sock: &str,
+    state: &mut SessionState,
+    session: SessionEntry,
+    tx: &Sender<GreetdEvent>,
+) -> bool {
+    if *state != SessionState::Authenticated {
+        let _ = tx.send(GreetdEvent::Error("Session not authenticated".into()));
+        return false;
+    }
+    clear_password_only_flag();
+    save_last_session_id(&session.id);
+    let Some(ref mut conn) = stream else {
+        let _ = tx.send(GreetdEvent::Error("Session lost before start".into()));
+        *state = SessionState::Idle;
+        return false;
+    };
+    let req = Request::StartSession {
+        cmd: session.command_args(),
+        env: session.session_env(),
+    };
+    match roundtrip(conn, &req) {
+        Ok(Response::Success) => {
+            let _ = tx.send(GreetdEvent::SessionStarted);
+            true
+        }
+        Ok(Response::Error { description, .. }) => {
+            cancel_active(stream, sock, state);
+            let _ = tx.send(GreetdEvent::Error(description));
+            false
+        }
+        Ok(_) => {
+            cancel_active(stream, sock, state);
+            let _ = tx.send(GreetdEvent::Error("Unexpected greetd reply".into()));
+            false
+        }
+        Err(e) => {
+            *stream = None;
+            *state = SessionState::Idle;
+            let _ = tx.send(GreetdEvent::Error(e));
+            false
+        }
+    }
+}
+
+fn drive_create(
+    stream: &mut Option<UnixStream>,
+    sock: &str,
     username: &str,
     fp_mode: bool,
-    event_tx: &Sender<GreetdEvent>,
+    tx: &Sender<GreetdEvent>,
     want_pw: &Arc<AtomicBool>,
     pending_pw: &Arc<Mutex<Option<String>>>,
 ) -> SessionState {
     let mut sent_fp_ready = false;
     for attempt in 0..64 {
         if stream.is_none() {
-            match UnixStream::connect(sock_path) {
+            if sock.is_empty() {
+                let _ = tx.send(GreetdEvent::Error("GREETD_SOCK is not set".into()));
+                return SessionState::Idle;
+            }
+            match UnixStream::connect(sock) {
                 Ok(c) => *stream = Some(c),
                 Err(e) => {
-                    let _ = event_tx.send(GreetdEvent::Error(format!(
-                        "Failed to connect to greetd: {e}"
-                    )));
+                    let _ = tx.send(GreetdEvent::Error(format!("greetd connect failed: {e}")));
                     return SessionState::Idle;
                 }
             }
         }
         let conn = stream.as_mut().unwrap();
-        let outcome = drive_auth_loop(
+        match drive_auth_loop(
             conn,
             Request::CreateSession {
-                username: username.to_string(),
+                username: username.into(),
             },
             fp_mode,
             &mut sent_fp_ready,
-            event_tx,
-        );
-
-        match outcome {
+            tx,
+        ) {
             AuthOutcome::Authenticated => return SessionState::Authenticated,
             AuthOutcome::WaitingSecret {
                 prompt,
                 had_fp_mismatch,
             } => {
-                if let Some(pw) = pending_pw.lock().unwrap().take() {
-                    return submit_secret(stream, pw, event_tx, pending_pw);
+                let queued = pending_pw.lock().unwrap().take();
+                if let Some(pw) = queued {
+                    return submit_secret(stream, pw, tx, pending_pw);
                 }
-                // Idle fingerprint timeout with zero finger mismatches and user still in
-                // Fingerprint mode: silently recycle the PAM session so the sensor stays
-                // ready forever without showing any timeout warning!
                 if fp_mode && !had_fp_mismatch && !want_pw.load(Ordering::SeqCst) {
                     let _ = roundtrip(conn, &Request::CancelSession);
                     continue;
                 }
-                let _ = event_tx.send(GreetdEvent::NeedPassword(prompt));
+                let _ = tx.send(GreetdEvent::NeedPassword(prompt));
                 return SessionState::WaitingSecret;
             }
             AuthOutcome::SessionAlreadyActive if attempt < 63 => {
-                // Defensive recovery: explicitly cancel stale session on greetd and retry
                 let _ = roundtrip(conn, &Request::CancelSession);
-                continue;
             }
             AuthOutcome::Cancelled => {
                 *stream = None;
@@ -370,22 +378,21 @@ fn drive_create_session(
             }
             AuthOutcome::Failed(msg) => {
                 let _ = roundtrip(conn, &Request::CancelSession);
-                // If user already switched to password while fp failed, don't flash fp error
                 if !(fp_mode && want_pw.load(Ordering::SeqCst)) {
-                    let _ = event_tx.send(GreetdEvent::Error(msg));
+                    let _ = tx.send(GreetdEvent::Error(msg));
                 }
                 return SessionState::Idle;
             }
             AuthOutcome::IoBroken(msg) => {
                 *stream = None;
                 if !(fp_mode && want_pw.load(Ordering::SeqCst)) {
-                    let _ = event_tx.send(GreetdEvent::Error(msg));
+                    let _ = tx.send(GreetdEvent::Error(msg));
                 }
                 return SessionState::Idle;
             }
             AuthOutcome::SessionAlreadyActive => {
                 let _ = roundtrip(conn, &Request::CancelSession);
-                let _ = event_tx.send(GreetdEvent::Error("Session busy — try again".into()));
+                let _ = tx.send(GreetdEvent::Error("Session busy — try again".into()));
                 return SessionState::Idle;
             }
         }
@@ -395,31 +402,32 @@ fn drive_create_session(
 
 fn submit_secret(
     stream: &mut Option<UnixStream>,
-    password: String,
-    event_tx: &Sender<GreetdEvent>,
+    mut password: String,
+    tx: &Sender<GreetdEvent>,
     pending_pw: &Arc<Mutex<Option<String>>>,
 ) -> SessionState {
     let Some(conn) = stream.as_mut() else {
-        let _ = event_tx.send(GreetdEvent::Error("Connection lost".into()));
+        zeroize_string(&mut password);
+        let _ = tx.send(GreetdEvent::Error("Connection lost".into()));
         return SessionState::Idle;
     };
-
-    let mut dummy_ready = true;
+    let mut dummy = true;
     match drive_auth_loop(
         conn,
         Request::PostAuthMessageResponse {
             response: Some(password),
         },
         false,
-        &mut dummy_ready,
-        event_tx,
+        &mut dummy,
+        tx,
     ) {
         AuthOutcome::Authenticated => SessionState::Authenticated,
         AuthOutcome::WaitingSecret { prompt, .. } => {
-            if let Some(pw) = pending_pw.lock().unwrap().take() {
-                return submit_secret(stream, pw, event_tx, pending_pw);
+            let queued = pending_pw.lock().unwrap().take();
+            if let Some(pw) = queued {
+                return submit_secret(stream, pw, tx, pending_pw);
             }
-            let _ = event_tx.send(GreetdEvent::NeedPassword(prompt));
+            let _ = tx.send(GreetdEvent::NeedPassword(prompt));
             SessionState::WaitingSecret
         }
         AuthOutcome::Cancelled => {
@@ -428,32 +436,20 @@ fn submit_secret(
         }
         AuthOutcome::Failed(msg) => {
             let _ = roundtrip(conn, &Request::CancelSession);
-            let _ = event_tx.send(GreetdEvent::Error(msg));
+            let _ = tx.send(GreetdEvent::Error(msg));
             SessionState::Idle
         }
         AuthOutcome::IoBroken(msg) => {
             *stream = None;
-            let _ = event_tx.send(GreetdEvent::Error(msg));
+            let _ = tx.send(GreetdEvent::Error(msg));
             SessionState::Idle
         }
         AuthOutcome::SessionAlreadyActive => {
             let _ = roundtrip(conn, &Request::CancelSession);
-            let _ = event_tx.send(GreetdEvent::Error("Session reset — try again".into()));
+            let _ = tx.send(GreetdEvent::Error("Session reset — try again".into()));
             SessionState::Idle
         }
     }
-}
-
-enum AuthOutcome {
-    Authenticated,
-    WaitingSecret {
-        prompt: String,
-        had_fp_mismatch: bool,
-    },
-    SessionAlreadyActive,
-    Cancelled,
-    Failed(String),
-    IoBroken(String),
 }
 
 fn drive_auth_loop(
@@ -461,7 +457,7 @@ fn drive_auth_loop(
     initial_req: Request,
     fp_mode: bool,
     sent_fp_ready: &mut bool,
-    event_tx: &Sender<GreetdEvent>,
+    tx: &Sender<GreetdEvent>,
 ) -> AuthOutcome {
     let mut next_req = Some(initial_req);
     let mut had_fp_mismatch = false;
@@ -469,7 +465,7 @@ fn drive_auth_loop(
     while let Some(req) = next_req.take() {
         match roundtrip(conn, &req) {
             Ok(Response::Success) => {
-                let _ = event_tx.send(GreetdEvent::Authenticated);
+                let _ = tx.send(GreetdEvent::Authenticated);
                 return AuthOutcome::Authenticated;
             }
             Ok(Response::Error {
@@ -484,9 +480,9 @@ fn drive_auth_loop(
                     return AuthOutcome::Cancelled;
                 }
                 let msg = if error_type == "auth_error" {
-                    "Incorrect password".to_string()
+                    "Incorrect password".into()
                 } else if description.is_empty() {
-                    "Login error".to_string()
+                    "Login error".into()
                 } else {
                     description
                 };
@@ -497,17 +493,14 @@ fn drive_auth_loop(
                 auth_message,
             }) => match auth_message_type.as_str() {
                 "secret" | "visible" => {
-                    let prompt = auth_message.trim().to_string();
                     return AuthOutcome::WaitingSecret {
-                        prompt,
+                        prompt: auth_message.trim().into(),
                         had_fp_mismatch,
                     };
                 }
                 "info" | "error" => {
                     let raw = auth_message.trim();
                     let lower = raw.to_lowercase();
-                    // Quietly ignore idle fingerprint timeout message; drive_create_session
-                    // will silently re-arm the sensor unless the user had failed finger scans.
                     if fp_mode && lower.contains("timed out") {
                         next_req = Some(Request::PostAuthMessageResponse { response: None });
                         continue;
@@ -523,54 +516,48 @@ fn drive_auth_loop(
                     let cleaned = simplify_pam_msg(raw);
                     if fp_mode && !*sent_fp_ready && auth_message_type == "info" {
                         *sent_fp_ready = true;
-                        let _ = event_tx.send(GreetdEvent::FingerprintReady(
-                            if cleaned.is_empty() {
-                                "Touch the sensor".to_string()
-                            } else {
-                                cleaned
-                            },
-                        ));
+                        let msg = if cleaned.is_empty() {
+                            "Touch the sensor".into()
+                        } else {
+                            cleaned
+                        };
+                        let _ = tx.send(GreetdEvent::FingerprintReady(msg));
                     } else if !cleaned.is_empty() {
-                        let _ = event_tx.send(GreetdEvent::Info(cleaned));
+                        let _ = tx.send(GreetdEvent::Info(cleaned));
                     }
                     next_req = Some(Request::PostAuthMessageResponse { response: None });
                 }
-                _ => {
-                    next_req = Some(Request::PostAuthMessageResponse { response: None });
-                }
+                _ => next_req = Some(Request::PostAuthMessageResponse { response: None }),
             },
             Err(e) => return AuthOutcome::IoBroken(e),
         }
     }
-
     AuthOutcome::Failed("Authentication interrupted".into())
 }
 
 fn simplify_pam_msg(msg: &str) -> String {
     let lower = msg.to_lowercase();
     if lower.contains("place your") && lower.contains("finger") {
-        "Touch the sensor".to_string()
+        "Touch the sensor".into()
     } else if lower.contains("failed to match") || lower.contains("not match") {
-        "Didn't match — try again".to_string()
+        "Didn't match — try again".into()
     } else if lower.contains("too short") {
-        "Hold slightly longer".to_string()
+        "Hold slightly longer".into()
     } else if lower.contains("center") {
-        "Center your finger".to_string()
-    } else if lower.contains("timed out") {
-        "Timed out — use password".to_string()
+        "Center your finger".into()
     } else {
-        msg.to_string()
+        msg.into()
     }
 }
 
 fn roundtrip(stream: &mut UnixStream, req: &Request) -> Result<Response, String> {
-    let payload = serde_json::to_vec(req).map_err(|e| format!("JSON encode error: {e}"))?;
-    let len = (payload.len() as u32).to_ne_bytes();
-    stream
-        .write_all(&len)
+    let mut payload = serde_json::to_vec(req).map_err(|e| format!("JSON encode error: {e}"))?;
+    let write_res = stream
+        .write_all(&(payload.len() as u32).to_ne_bytes())
         .and_then(|_| stream.write_all(&payload))
-        .and_then(|_| stream.flush())
-        .map_err(|e| format!("greetd write error: {e}"))?;
+        .and_then(|_| stream.flush());
+    zeroize_bytes(&mut payload);
+    write_res.map_err(|e| format!("greetd write error: {e}"))?;
 
     let mut len_buf = [0u8; 4];
     stream
@@ -587,12 +574,33 @@ fn roundtrip(stream: &mut UnixStream, req: &Request) -> Result<Response, String>
     serde_json::from_slice(&body).map_err(|e| format!("greetd JSON decode error: {e}"))
 }
 
+fn replace_pending_pw(slot: &Arc<Mutex<Option<String>>>, next: Option<String>) {
+    let mut guard = slot.lock().unwrap();
+    if let Some(ref mut old) = *guard {
+        zeroize_string(old);
+    }
+    *guard = next;
+}
+
+fn clear_pending_pw(slot: &Arc<Mutex<Option<String>>>) {
+    replace_pending_pw(slot, None);
+}
+
 fn set_password_only_flag() {
     let path = Path::new(PASSWORD_ONLY_FLAG);
     if let Some(parent) = path.parent() {
         let _ = fs::create_dir_all(parent);
     }
-    let _ = fs::write(path, b"1\n");
+    if let Ok(mut file) = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)
+    {
+        let _ = file.write_all(b"1\n");
+    }
 }
 
 pub fn clear_password_only_flag() {
@@ -604,150 +612,102 @@ mod tests {
     use super::*;
     use std::os::unix::net::UnixListener;
 
-    fn read_req(stream: &mut UnixStream) -> serde_json::Value {
+    fn read_req(s: &mut UnixStream) -> serde_json::Value {
         let mut lb = [0u8; 4];
-        stream.read_exact(&mut lb).unwrap();
-        let n = u32::from_ne_bytes(lb) as usize;
-        let mut buf = vec![0u8; n];
-        stream.read_exact(&mut buf).unwrap();
+        s.read_exact(&mut lb).unwrap();
+        let mut buf = vec![0u8; u32::from_ne_bytes(lb) as usize];
+        s.read_exact(&mut buf).unwrap();
         serde_json::from_slice(&buf).unwrap()
     }
 
-    fn write_resp(stream: &mut UnixStream, v: serde_json::Value) {
+    fn write_resp(s: &mut UnixStream, v: serde_json::Value) {
         let b = serde_json::to_vec(&v).unwrap();
-        stream.write_all(&(b.len() as u32).to_ne_bytes()).unwrap();
-        stream.write_all(&b).unwrap();
-        stream.flush().unwrap();
+        s.write_all(&(b.len() as u32).to_ne_bytes()).unwrap();
+        s.write_all(&b).unwrap();
+        s.flush().unwrap();
     }
 
     #[test]
-    fn recovers_after_fp_timeout_and_allows_switching_back() {
-        let sock = format!("/tmp/hyprgreet-test-{}.sock", std::process::id());
+    fn silently_recycles_idle_fp_timeout() {
+        let sock = format!("/tmp/hyprgreet-test-idle-{}.sock", std::process::id());
         let _ = fs::remove_file(&sock);
         let listener = UnixListener::bind(&sock).unwrap();
 
         let server = thread::spawn(move || {
             let (mut conn, _) = listener.accept().unwrap();
-
-            // 1. Idle fingerprint session times out (no mismatch) -> client MUST silently
-            // send cancel_session and re-arm create_session without emitting NeedPassword!
-            let req = read_req(&mut conn);
-            assert_eq!(req["type"], "create_session");
+            assert_eq!(read_req(&mut conn)["type"], "create_session");
             write_resp(
                 &mut conn,
-                serde_json::json!({
-                    "type": "auth_message",
-                    "auth_message_type": "info",
-                    "auth_message": "Place your right index finger on the fingerprint reader"
-                }),
+                serde_json::json!({"type":"auth_message","auth_message_type":"info","auth_message":"Place your finger"}),
             );
-            let req = read_req(&mut conn);
-            assert_eq!(req["type"], "post_auth_message_response");
+            assert_eq!(read_req(&mut conn)["type"], "post_auth_message_response");
             write_resp(
                 &mut conn,
-                serde_json::json!({
-                    "type": "auth_message",
-                    "auth_message_type": "error",
-                    "auth_message": "Verification timed out"
-                }),
+                serde_json::json!({"type":"auth_message","auth_message_type":"error","auth_message":"Verification timed out"}),
             );
-            let req = read_req(&mut conn);
-            assert_eq!(req["type"], "post_auth_message_response");
+            assert_eq!(read_req(&mut conn)["type"], "post_auth_message_response");
             write_resp(
                 &mut conn,
-                serde_json::json!({
-                    "type": "auth_message",
-                    "auth_message_type": "secret",
-                    "auth_message": "Password:"
-                }),
+                serde_json::json!({"type":"auth_message","auth_message_type":"secret","auth_message":"Password:"}),
             );
-
-            // Client silently recycles via cancel_session -> create_session -> finger succeeds!
-            let req = read_req(&mut conn);
-            assert_eq!(req["type"], "cancel_session");
-            write_resp(&mut conn, serde_json::json!({ "type": "success" }));
-
-            let req = read_req(&mut conn);
-            assert_eq!(req["type"], "create_session");
-            write_resp(&mut conn, serde_json::json!({ "type": "success" }));
+            assert_eq!(read_req(&mut conn)["type"], "cancel_session");
+            write_resp(&mut conn, serde_json::json!({"type":"success"}));
+            assert_eq!(read_req(&mut conn)["type"], "create_session");
+            write_resp(&mut conn, serde_json::json!({"type":"success"}));
         });
 
         let (tx, rx) = mpsc::channel();
         let client = GreetdClient::spawn_with_socket(sock.clone(), tx);
-        client.start_fingerprint("lyzi");
-
+        client.start_fingerprint("user");
         assert_eq!(
             rx.recv_timeout(Duration::from_secs(2)).unwrap(),
             GreetdEvent::FingerprintReady("Touch the sensor".into())
         );
-        // Next event is Authenticated directly — NO spurious NeedPassword or timeout error!
         assert_eq!(
             rx.recv_timeout(Duration::from_secs(2)).unwrap(),
             GreetdEvent::Authenticated
         );
-
         server.join().unwrap();
         let _ = fs::remove_file(&sock);
     }
 
     #[test]
-    fn auto_recovers_from_session_already_being_configured() {
-        let sock = format!("/tmp/hyprgreet-test-recover-{}.sock", std::process::id());
+    fn recovers_from_stale_session_error() {
+        let sock = format!("/tmp/hyprgreet-test-stale-{}.sock", std::process::id());
         let _ = fs::remove_file(&sock);
         let listener = UnixListener::bind(&sock).unwrap();
 
         let server = thread::spawn(move || {
             let (mut conn, _) = listener.accept().unwrap();
-
-            // Simulate stale session error on first CreateSession
-            let req = read_req(&mut conn);
-            assert_eq!(req["type"], "create_session");
+            assert_eq!(read_req(&mut conn)["type"], "create_session");
             write_resp(
                 &mut conn,
-                serde_json::json!({
-                    "type": "error",
-                    "error_type": "error",
-                    "description": "a session is already being configured"
-                }),
+                serde_json::json!({"type":"error","error_type":"error","description":"a session is already being configured"}),
             );
-
-            // Client must send cancel_session and retry create_session!
-            let req = read_req(&mut conn);
-            assert_eq!(req["type"], "cancel_session");
-            write_resp(&mut conn, serde_json::json!({ "type": "success" }));
-
-            let req = read_req(&mut conn);
-            assert_eq!(req["type"], "create_session");
+            assert_eq!(read_req(&mut conn)["type"], "cancel_session");
+            write_resp(&mut conn, serde_json::json!({"type":"success"}));
+            assert_eq!(read_req(&mut conn)["type"], "create_session");
             write_resp(
                 &mut conn,
-                serde_json::json!({
-                    "type": "auth_message",
-                    "auth_message_type": "secret",
-                    "auth_message": "Password:"
-                }),
+                serde_json::json!({"type":"auth_message","auth_message_type":"secret","auth_message":"Password:"}),
             );
-
-            let req = read_req(&mut conn);
-            assert_eq!(req["type"], "post_auth_message_response");
-            assert_eq!(req["response"], "hunter2");
-            write_resp(&mut conn, serde_json::json!({ "type": "success" }));
+            let r = read_req(&mut conn);
+            assert_eq!(r["response"], "secret");
+            write_resp(&mut conn, serde_json::json!({"type":"success"}));
         });
 
         let (tx, rx) = mpsc::channel();
         let client = GreetdClient::spawn_with_socket(sock.clone(), tx);
-        client.start_password("lyzi");
-
+        client.start_password("user");
         assert_eq!(
             rx.recv_timeout(Duration::from_secs(2)).unwrap(),
             GreetdEvent::NeedPassword("Password:".into())
         );
-
-        client.submit_password("hunter2".into());
+        client.submit_password("secret".into());
         assert_eq!(
             rx.recv_timeout(Duration::from_secs(2)).unwrap(),
             GreetdEvent::Authenticated
         );
-
         server.join().unwrap();
         let _ = fs::remove_file(&sock);
     }

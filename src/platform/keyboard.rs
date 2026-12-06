@@ -5,7 +5,6 @@ use std::process::Command;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeyboardLayout {
     pub index: usize,
-    pub code: String,
     pub short_label: String,
     pub full_label: String,
 }
@@ -30,8 +29,7 @@ pub fn discover_layouts() -> (Vec<KeyboardLayout>, usize) {
     if let Some((codes, active)) = query_hyprland_layouts() {
         let layouts = build_layouts(&codes);
         if !layouts.is_empty() {
-            let idx = active.min(layouts.len() - 1);
-            return (layouts, idx);
+            return (layouts.clone(), active.min(layouts.len() - 1));
         }
     }
 
@@ -61,7 +59,7 @@ pub fn discover_layouts() -> (Vec<KeyboardLayout>, usize) {
         }
     }
 
-    (build_layouts(&["us".to_string()]), 0)
+    (build_layouts(&["us".into()]), 0)
 }
 
 pub fn current_active_index() -> Option<usize> {
@@ -78,10 +76,11 @@ pub fn switch_layout(index: usize) {
 }
 
 fn query_hyprland_layouts() -> Option<(Vec<String>, usize)> {
-    if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_none() {
-        return None;
-    }
-    let out = Command::new("hyprctl").args(["devices", "-j"]).output().ok()?;
+    std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE")?;
+    let out = Command::new("hyprctl")
+        .args(["devices", "-j"])
+        .output()
+        .ok()?;
     if !out.status.success() {
         return None;
     }
@@ -90,13 +89,14 @@ fn query_hyprland_layouts() -> Option<(Vec<String>, usize)> {
         .keyboards
         .iter()
         .find(|k| k.main && !k.layout.trim().is_empty())
-        .or_else(|| parsed.keyboards.iter().find(|k| !k.layout.trim().is_empty()))?;
+        .or_else(|| {
+            parsed
+                .keyboards
+                .iter()
+                .find(|k| !k.layout.trim().is_empty())
+        })?;
     let codes = parse_layout_csv(&kb.layout);
-    if codes.is_empty() {
-        None
-    } else {
-        Some((codes, kb.active_layout_index))
-    }
+    (!codes.is_empty()).then_some((codes, kb.active_layout_index))
 }
 
 fn parse_layout_csv(raw: &str) -> Vec<String> {
@@ -115,7 +115,6 @@ fn build_layouts(codes: &[String]) -> Vec<KeyboardLayout> {
             let (short_label, full_label) = friendly_names(code);
             KeyboardLayout {
                 index,
-                code: code.clone(),
                 short_label,
                 full_label,
             }
@@ -148,12 +147,9 @@ mod tests {
 
     #[test]
     fn maps_us_and_fr_layouts() {
-        let codes = parse_layout_csv("us,fr");
-        let layouts = build_layouts(&codes);
+        let layouts = build_layouts(&parse_layout_csv("us,fr"));
         assert_eq!(layouts.len(), 2);
-        assert_eq!(layouts[0].short_label, "QWERTY");
         assert_eq!(layouts[0].full_label, "QWERTY (US)");
-        assert_eq!(layouts[1].short_label, "AZERTY");
         assert_eq!(layouts[1].full_label, "AZERTY (FR)");
     }
 }

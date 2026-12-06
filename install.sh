@@ -6,52 +6,82 @@ if [ "$EUID" -ne 0 ]; then
 fi
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-TARGET_USER="${SUDO_USER:-lyzi}"
+TARGET_USER="${SUDO_USER:-}"
 BIN="$SCRIPT_DIR/target/release/hyprgreet"
 
-if [ ! -x "$BIN" ]; then
+if [ ! -f "$BIN" ] || [ ! -x "$BIN" ]; then
     echo "Release binary not found at $BIN — run 'cargo build --release' first." >&2
     exit 1
 fi
 
-install -Dm755 "$BIN" /usr/local/bin/hyprgreet
-install -Dm755 "$SCRIPT_DIR/scripts/hyprgreet-sync" /usr/local/bin/hyprgreet-sync
-install -Dm755 "$SCRIPT_DIR/scripts/hyprgreet-launcher" /usr/lib/hyprgreet/hyprgreet-launcher
-install -Dm755 "$SCRIPT_DIR/scripts/session-wrapper" /usr/lib/hyprgreet/session-wrapper
-install -Dm755 "$SCRIPT_DIR/scripts/boot-lock" /usr/lib/hyprgreet/boot-lock
-install -Dm755 "$SCRIPT_DIR/scripts/initial-hyprland" /usr/lib/hyprgreet/initial-hyprland
-install -Dm755 "$SCRIPT_DIR/scripts/check-password-only" /usr/lib/hyprgreet/check-password-only
-install -Dm644 "$SCRIPT_DIR/system/greetd-hyprland.lua" /usr/lib/hyprgreet/greetd-hyprland.lua
+if [ -z "$TARGET_USER" ] || ! [[ "$TARGET_USER" =~ ^[a-z_][a-z0-9_-]*$ ]] || ! id -u "$TARGET_USER" >/dev/null 2>&1; then
+    echo "Invalid or missing TARGET_USER ('$TARGET_USER'); run via sudo from your user account." >&2
+    exit 1
+fi
 
-# Runtime and shared theme/wallpaper/avatar cache
-install -Dm644 "$SCRIPT_DIR/system/tmpfiles-hyprgreet.conf" /etc/tmpfiles.d/hyprgreet.conf
+install -Dm755 -o root -g root "$BIN" /usr/local/bin/hyprgreet
+install -Dm755 -o root -g root "$SCRIPT_DIR/scripts/hyprgreet-sync" /usr/local/bin/hyprgreet-sync
+install -Dm755 -o root -g root "$SCRIPT_DIR/scripts/hyprgreet-launcher" /usr/lib/hyprgreet/hyprgreet-launcher
+install -Dm755 -o root -g root "$SCRIPT_DIR/scripts/session-wrapper" /usr/lib/hyprgreet/session-wrapper
+install -Dm755 -o root -g root "$SCRIPT_DIR/scripts/boot-lock" /usr/lib/hyprgreet/boot-lock
+install -Dm755 -o root -g root "$SCRIPT_DIR/scripts/initial-hyprland" /usr/lib/hyprgreet/initial-hyprland
+install -Dm755 -o root -g root "$SCRIPT_DIR/scripts/check-password-only" /usr/lib/hyprgreet/check-password-only
+install -Dm644 -o root -g root "$SCRIPT_DIR/system/greetd-hyprland.lua" /usr/lib/hyprgreet/greetd-hyprland.lua
+
+# External theme assets (override via ~/.config/hyprgreet/ or HYPRGREET_THEME=<name>)
+install -Dm644 -o root -g root "$SCRIPT_DIR/themes/default/theme.toml" /usr/share/hyprgreet/themes/default/theme.toml
+install -Dm644 -o root -g root "$SCRIPT_DIR/themes/default/style.css" /usr/share/hyprgreet/themes/default/style.css
+install -Dm644 -o root -g root "$SCRIPT_DIR/themes/default/icons/fingerprint.svg" /usr/share/hyprgreet/themes/default/icons/fingerprint.svg
+install -Dm644 -o root -g root "$SCRIPT_DIR/themes/default/icons/check.svg" /usr/share/hyprgreet/themes/default/icons/check.svg
+
+# Runtime directory (/run/hyprgreet) and greeter-only state directory (/var/lib/hyprgreet)
+install -Dm644 -o root -g root "$SCRIPT_DIR/system/tmpfiles-hyprgreet.conf" /etc/tmpfiles.d/hyprgreet.conf
 systemd-tmpfiles --create /etc/tmpfiles.d/hyprgreet.conf
+install -d -m 0750 -o greeter -g greeter /var/lib/hyprgreet
 
-install -d -m 0775 -o "$TARGET_USER" -g greeter /var/cache/hyprgreet
-touch /var/cache/hyprgreet/last-session
-chown greeter:greeter /var/cache/hyprgreet/last-session
-chmod 0664 /var/cache/hyprgreet/last-session
+# Read-only synced theme/wallpaper/avatar cache (owned by target user, readable by greeter).
+# Root never modifies files inside this directory to prevent symlink redirection.
+install -d -m 0755 -o "$TARGET_USER" -g greeter /var/cache/hyprgreet
 
-# PAM configs (preserve one-time backup of /etc/pam.d/greetd)
-install -Dm644 "$SCRIPT_DIR/pam/hyprgreet-lock" /etc/pam.d/hyprgreet-lock
-if [ -f /etc/pam.d/greetd ] && [ ! -f /etc/pam.d/greetd.hyprgreet.bak ]; then
+# PAM configs (root-owned, preserve one-time backup of /etc/pam.d/greetd)
+install -Dm644 -o root -g root "$SCRIPT_DIR/pam/hyprgreet-lock" /etc/pam.d/hyprgreet-lock
+if [ -f /etc/pam.d/greetd ] && [ ! -L /etc/pam.d/greetd ] && [ ! -f /etc/pam.d/greetd.hyprgreet.bak ]; then
     cp -a /etc/pam.d/greetd /etc/pam.d/greetd.hyprgreet.bak
 fi
-install -Dm644 "$SCRIPT_DIR/pam/greetd" /etc/pam.d/greetd
+install -Dm644 -o root -g root "$SCRIPT_DIR/pam/greetd" /etc/pam.d/greetd
 
-# greetd config (preserve one-time backup)
-if [ -f /etc/greetd/config.toml ] && [ ! -f /etc/greetd/config.toml.hyprgreet.bak ]; then
+# greetd config MUST stay root:root (never writable by unprivileged greeter account!)
+install -d -m 0755 -o root -g root /etc/greetd
+chown root:root /etc/greetd
+if [ -f /etc/greetd/config.toml ] && [ ! -L /etc/greetd/config.toml ] && [ ! -f /etc/greetd/config.toml.hyprgreet.bak ]; then
     cp -a /etc/greetd/config.toml /etc/greetd/config.toml.hyprgreet.bak
+    chown root:root /etc/greetd/config.toml.hyprgreet.bak
+    chmod 0644 /etc/greetd/config.toml.hyprgreet.bak
 fi
-install -Dm644 "$SCRIPT_DIR/system/greetd-config.toml" /etc/greetd/config.toml
-chown -R greeter:greeter /etc/greetd 2>/dev/null || true
 
-# Plymouth theme (if plymouth directory exists or after installing plymouth)
+TMP_GREETD=$(mktemp /etc/greetd/.config.toml.XXXXXX)
+cat <<EOF > "$TMP_GREETD"
+[terminal]
+vt = 1
+
+[default_session]
+command = "/usr/lib/hyprgreet/hyprgreet-launcher"
+user = "greeter"
+
+[initial_session]
+command = "/usr/lib/hyprgreet/initial-hyprland"
+user = "${TARGET_USER}"
+EOF
+chown root:root "$TMP_GREETD"
+chmod 0644 "$TMP_GREETD"
+mv -f "$TMP_GREETD" /etc/greetd/config.toml
+
+# Plymouth theme (if plymouth is installed)
 if [ -d /usr/share/plymouth/themes ]; then
     rm -rf /usr/share/plymouth/themes/hyprgreet
-    install -d /usr/share/plymouth/themes/hyprgreet
+    install -d -m 0755 -o root -g root /usr/share/plymouth/themes/hyprgreet
     for f in "$SCRIPT_DIR"/plymouth/hyprgreet/*; do
-        install -Dm644 "$f" "/usr/share/plymouth/themes/hyprgreet/$(basename "$f")"
+        install -Dm644 -o root -g root "$f" "/usr/share/plymouth/themes/hyprgreet/$(basename "$f")"
     done
 fi
 

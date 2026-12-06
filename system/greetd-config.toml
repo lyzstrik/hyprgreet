@@ -7,4 +7,4 @@ user = "greeter"
 
 [initial_session]
 command = "/usr/lib/hyprgreet/initial-hyprland"
-user = "lyzi"
+user = "your-username"

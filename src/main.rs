@@ -1,19 +1,18 @@
-mod fprint;
-mod greetd;
-mod keyboard;
-mod pam;
-mod session_lock;
-mod sessions;
+mod auth;
+mod platform;
 mod splash;
 mod theme;
 mod ui;
 
 use gtk4::gio::ApplicationFlags;
 use gtk4::prelude::*;
+use std::cell::Cell;
 use std::process::ExitCode;
+use std::rc::Rc;
 
-use session_lock::SessionLock;
-use ui::{build_app_ui, AppMode};
+use platform::session_lock::SessionLock;
+use ui::build_app_ui;
+use ui::state::AppMode;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RunKind {
@@ -34,9 +33,11 @@ fn parse_mode() -> Result<RunKind, ExitCode> {
                 "hyprgreet — unified GTK4 Wayland greeter & lockscreen\n\n\
                  USAGE:\n  hyprgreet --greeter         Run as a greetd Wayland greeter\n  \
                  hyprgreet --lock            Lock active Wayland session (ext-session-lock-v1)\n  \
-                 hyprgreet --splash          Seamless post-login welcome overlay until desktop is ready\n  \
+                 hyprgreet --splash          Post-login welcome overlay until desktop is ready\n  \
                  hyprgreet --splash-preview  Preview the post-login welcome transition\n  \
-                 hyprgreet --preview         Open non-locking UI preview window"
+                 hyprgreet --preview         Open non-locking UI preview window\n\n\
+                 THEMING:\n  Place style.css, theme.toml, and icons/*.svg in ~/.config/hyprgreet/\n  \
+                 or set HYPRGREET_THEME=<name> for ~/.config/hyprgreet/themes/<name>/"
             );
             Err(ExitCode::SUCCESS)
         }
@@ -55,12 +56,6 @@ fn parse_mode() -> Result<RunKind, ExitCode> {
 }
 
 fn main() -> ExitCode {
-    // Enable system locale for strftime date formatting
-    unsafe {
-        let empty = std::ffi::CString::new("").unwrap();
-        libc::setlocale(libc::LC_TIME, empty.as_ptr());
-    }
-
     let kind = match parse_mode() {
         Ok(k) => k,
         Err(code) => return code,
@@ -78,10 +73,11 @@ fn main() -> ExitCode {
         .flags(ApplicationFlags::NON_UNIQUE)
         .build();
 
+    let lock_authenticated = Rc::new(Cell::new(false));
+    let auth_for_cb = Rc::clone(&lock_authenticated);
+
     app.connect_activate(move |app| match kind {
-        RunKind::Splash { demo } => {
-            splash::build_splash_ui(app, demo);
-        }
+        RunKind::Splash { demo } => splash::build_splash_ui(app, demo),
         RunKind::Ui(mode) => {
             let lock_opt = if mode == AppMode::Lock {
                 if !SessionLock::is_supported() {
@@ -93,12 +89,17 @@ fn main() -> ExitCode {
             } else {
                 None
             };
-            build_app_ui(app, mode, lock_opt);
+            build_app_ui(app, mode, lock_opt, Rc::clone(&auth_for_cb));
         }
     });
 
     let code = app.run_with_args::<&str>(&[]);
-    greetd::clear_password_only_flag();
+    if kind == RunKind::Ui(AppMode::Greeter) {
+        auth::greetd::clear_password_only_flag();
+    }
+    if kind == RunKind::Ui(AppMode::Lock) && !lock_authenticated.get() {
+        return ExitCode::FAILURE;
+    }
     if code == gtk4::glib::ExitCode::SUCCESS {
         ExitCode::SUCCESS
     } else {
