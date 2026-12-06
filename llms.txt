@@ -1,37 +1,40 @@
 # hyprgreet
 
-> Unified minimal GTK4 Wayland greeter (`greetd`) and lockscreen (`ext-session-lock-v1`) in Rust with fingerprint-first authentication (`fprintd`), instant password fallback, external GTK4 CSS theming, `wayle` palette sync, and a matching Plymouth LUKS boot splash.
+> Unified minimal GTK4 Wayland greeter (`greetd`) and lockscreen (`ext-session-lock-v1`) in Rust with pure-Rust `zbus` fingerprint authentication (`fprintd`), instant password fallback, external GTK4 CSS theming, `wayle` palette sync, and a matching Plymouth LUKS boot splash.
 
 ## Canonical URLs
 - Repository: https://github.com/lyzstrik/hyprgreet
 - License: MIT (`LICENSE`)
+- Documentation: `README.md`, `THEMING.md`, `SECURITY.md`, `CONTRIBUTING.md`, `CHANGELOG.md`
 
 ## Execution Modes
 - `hyprgreet --greeter`: Runs as a `greetd` Wayland greeter (auto-selected when `GREETD_SOCK` is set).
-- `hyprgreet --lock`: Locks the active Wayland session using `ext-session-lock-v1` (`gtk4-layer-shell`).
+- `hyprgreet --lock`: Locks all outputs via `ext-session-lock-v1` (`gtk4-layer-shell`), with dynamic multi-monitor hotplug/unplug recovery and a single-instance lock guard.
 - `hyprgreet --splash`: Post-login transition curtain until desktop services are ready (`--splash-preview` to preview).
 - `hyprgreet --preview`: Safe non-locking window for testing UI and custom themes.
 
 ## Architecture & Authentication
-- Language & Toolkit: Rust (edition 2021), `gtk4` (`v4_14`), `gtk4-layer-shell` (`ext-session-lock-v1`), `libdbus-1` (`fprintd`), `libpam`.
+- Language & Toolkit: Rust (edition 2021), `gtk4` (`v4_14`), `gtk4-layer-shell` (`ext-session-lock-v1`), pure-Rust `zbus` (`fprintd`, zero D-Bus C FFI / `unsafe`), `libpam`.
 - Fingerprint-first UX: Verification starts automatically; pressing any printable key or selecting Password cancels fingerprint auth immediately and switches to password input without waiting for PAM timeouts.
+- Lockout feedback: Surfaces `pam_faillock` lockout messages and live retry timers directly in the UI.
 - Greeter PAM (`/etc/pam.d/greetd`): Uses `pam_exec` (`check-password-only`) to bypass `pam_fprintd.so` when the user switches to password mode.
-- Lockscreen PAM (`/etc/pam.d/hyprgreet-lock`): Password-only PAM stack; `fprintd` is queried directly over system D-Bus.
-- Boot integration: `plymouth/hyprgreet/` provides a matching `#1e1f22` / `#6c9ce6` graphical LUKS passphrase prompt (`scripts/setup-plymouth.sh`).
+- Lockscreen PAM (`/etc/pam.d/hyprgreet-lock`): Password-only PAM stack; `fprintd` is queried directly over system D-Bus via `zbus`.
+- Boot & idle integration: `plymouth/hyprgreet/` provides a matching dark LUKS passphrase prompt (`scripts/setup-plymouth.sh`), and `system/hypridle.conf` configures `hypridle` sleep/idle locking.
 
 ## Theming & Customization
-- Default theme: `themes/default/` (`theme.toml`, `style.css`, `icons/fingerprint.svg`, `icons/check.svg`).
+- Built-in theme gallery: `default`, `catppuccin-mocha`, `rose-pine`, `gruvbox` under `themes/<name>/` (`theme.toml`, `style.css`, `icons/*.svg`).
+- Full reference: `THEMING.md`.
 - User overrides: `~/.config/hyprgreet/` or `~/.config/hyprgreet/themes/<name>/` with `HYPRGREET_THEME=<name>`.
 - Automatic sync: `hyprgreet-sync` mirrors `~/.config/wayle/config.toml` palette, `~/.face` avatar, and blurred wallpaper into `/var/cache/hyprgreet/` for greeter visibility.
 - CSS variables: `@hg_bg`, `@hg_surface`, `@hg_elevated`, `@hg_fg`, `@hg_fg_muted`, `@hg_primary`, `@hg_blue`, `@hg_green`, `@hg_red`, `@hg_yellow`.
 
-## Build & Install
+## Build, Install & Packaging
 ```sh
 cargo build --release
 sudo ./install.sh
 hyprgreet-sync
 ```
-Optional Plymouth LUKS boot splash:
-```sh
-sudo ./scripts/setup-plymouth.sh
-```
+- Uninstall: `sudo ./uninstall.sh`
+- Arch AUR packaging: `packaging/aur/PKGBUILD`
+- Optional Plymouth LUKS boot splash: `sudo ./scripts/setup-plymouth.sh`
+- CI & releases: GitHub Actions CI (including `cargo audit`) and automated release workflow.

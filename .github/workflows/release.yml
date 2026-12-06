@@ -1,0 +1,94 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  build:
+    name: Build & Package (linux-x86_64)
+    runs-on: ubuntu-latest
+    container:
+      image: archlinux:base-devel
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust, GTK4, gtk4-layer-shell & PAM
+        run: |
+          pacman -Syu --noconfirm --needed \
+            git \
+            rust \
+            gtk4 \
+            gtk4-layer-shell \
+            pam \
+            pkgconf
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: Build release binary
+        run: cargo build --release --locked
+
+      - name: Package release archive & checksums
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          PKG_NAME="hyprgreet-${TAG}-linux-x86_64"
+          STAGE="dist/${PKG_NAME}"
+          mkdir -p "$STAGE"
+
+          install -m 0755 target/release/hyprgreet "$STAGE/hyprgreet"
+          cp -a themes scripts pam system plymouth "$STAGE/"
+          install -m 0755 install.sh "$STAGE/install.sh"
+          install -m 0755 uninstall.sh "$STAGE/uninstall.sh"
+          install -m 0644 LICENSE "$STAGE/LICENSE"
+          install -m 0644 README.md "$STAGE/README.md"
+
+          tar -C dist -czf "dist/${PKG_NAME}.tar.gz" "$PKG_NAME"
+          (
+            cd dist
+            sha256sum "${PKG_NAME}.tar.gz" > SHA256SUMS.txt
+          )
+          rm -rf "$STAGE"
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-artifacts
+          path: |
+            dist/hyprgreet-*.tar.gz
+            dist/SHA256SUMS.txt
+
+  publish:
+    name: Publish GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: release-artifacts
+          path: dist
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          gh release create "$TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            "dist/hyprgreet-${TAG}-linux-x86_64.tar.gz" \
+            "dist/SHA256SUMS.txt" \
+            --title "hyprgreet ${TAG}" \
+            --generate-notes \
+            --verify-tag

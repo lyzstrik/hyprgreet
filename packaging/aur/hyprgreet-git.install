@@ -1,0 +1,13 @@
+post_install() {
+    cat <<'EOF'
+==> hyprgreet post-install setup:
+  1. Create your user's theme/wallpaper cache for hyprgreet-sync:
+       sudo install -d -m 0755 -o <your-user> -g greeter /var/cache/hyprgreet
+       hyprgreet-sync
+  2. Configure greetd and PAM from the installed examples:
+       /usr/share/doc/hyprgreet/greetd-config.toml
+       /usr/share/doc/hyprgreet/pam-greetd
+  3. Optional hypridle sleep-lock example:
+       /usr/share/doc/hyprgreet/hypridle.conf
+EOF
+}

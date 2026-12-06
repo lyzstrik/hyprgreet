@@ -2,6 +2,17 @@
 
 All notable changes to this project are documented here.
 
+## [Unreleased]
+
+### Changed
+- **Pure-Rust `fprintd` client (`zbus`)**: Replaced raw `libdbus-1` C FFI bindings with `zbus`, eliminating D-Bus `unsafe` code and dropping the `dbus` system library build dependency.
+
+### Added
+- **Multi-monitor hotplug & single-instance lock guard**: Dynamically attaches/detaches lock surfaces on output hotplug/unplug and prevents duplicate `hyprgreet --lock` instances.
+- **`pam_faillock` status surfacing**: Displays PAM lockout messages and live retry countdown timers directly in the authentication UI.
+- **Built-in theme gallery & theming guide**: Added `catppuccin-mocha`, `rose-pine`, and `gruvbox` alongside `default`, plus comprehensive documentation in [`THEMING.md`](THEMING.md).
+- **Packaging, uninstall & CI hardening**: Added `uninstall.sh`, Arch AUR `packaging/aur/PKGBUILD`, `system/hypridle.conf` for sleep/idle locking, GitHub release workflow, and `cargo audit` in CI.
+
 ## [v0.1.0] - 2026-12-05
 
 ### Added

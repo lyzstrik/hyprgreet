@@ -1,0 +1,92 @@
+# Maintainer: lyzstrik <https://github.com/lyzstrik>
+
+pkgname=hyprgreet-git
+_pkgname=hyprgreet
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Unified minimal GTK4 Wayland greeter (greetd) and lockscreen (ext-session-lock-v1) with fingerprint-first UX'
+arch=('x86_64' 'aarch64')
+url='https://github.com/lyzstrik/hyprgreet'
+license=('MIT')
+depends=('gtk4' 'gtk4-layer-shell' 'pam' 'greetd')
+makedepends=('cargo' 'git' 'pkgconf')
+optdepends=(
+    'hyprland: default Wayland compositor for the greetd launcher'
+    'fprintd: fingerprint authentication'
+    'hypridle: lock-before-sleep integration'
+    'plymouth: matching LUKS boot splash'
+    'imagemagick: blurred wallpaper sync via hyprgreet-sync'
+)
+provides=("$_pkgname")
+conflicts=("$_pkgname")
+install=hyprgreet-git.install
+backup=('etc/pam.d/hyprgreet-lock')
+source=("$_pkgname::git+$url.git")
+sha256sums=('SKIP')
+
+pkgver() {
+    cd "$_pkgname"
+    (
+        set -o pipefail
+        git describe --long --tags --abbrev=7 2>/dev/null | sed 's/^v//;s/\([^-]*-g\)/r\1/;s/-/./g' ||
+            printf '0.1.0.r%s.%s' "$(git rev-list --count HEAD)" "$(git rev-parse --short=7 HEAD)"
+    )
+}
+
+prepare() {
+    cd "$_pkgname"
+    export RUSTUP_TOOLCHAIN=stable
+    cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+    cd "$_pkgname"
+    export RUSTUP_TOOLCHAIN=stable
+    export CARGO_TARGET_DIR=target
+    cargo build --frozen --release
+}
+
+package() {
+    cd "$_pkgname"
+
+    # Main binary and user sync helper
+    install -Dm755 target/release/hyprgreet "$pkgdir/usr/bin/hyprgreet"
+    install -Dm755 scripts/hyprgreet-sync "$pkgdir/usr/bin/hyprgreet-sync"
+
+    # Helper scripts and dedicated Hyprland greeter config
+    install -Dm755 scripts/hyprgreet-launcher "$pkgdir/usr/lib/hyprgreet/hyprgreet-launcher"
+    install -Dm755 scripts/session-wrapper "$pkgdir/usr/lib/hyprgreet/session-wrapper"
+    install -Dm755 scripts/boot-lock "$pkgdir/usr/lib/hyprgreet/boot-lock"
+    install -Dm755 scripts/initial-hyprland "$pkgdir/usr/lib/hyprgreet/initial-hyprland"
+    install -Dm755 scripts/check-password-only "$pkgdir/usr/lib/hyprgreet/check-password-only"
+    install -Dm644 system/greetd-hyprland.lua "$pkgdir/usr/lib/hyprgreet/greetd-hyprland.lua"
+
+    # Point packaged helper scripts to /usr/bin/hyprgreet instead of /usr/local/bin/hyprgreet
+    sed -i 's|/usr/local/bin/hyprgreet|/usr/bin/hyprgreet|g' \
+        "$pkgdir/usr/lib/hyprgreet/boot-lock" \
+        "$pkgdir/usr/lib/hyprgreet/greetd-hyprland.lua"
+
+    # Themes (all themes/* assets)
+    while IFS= read -r -d '' f; do
+        install -Dm644 "$f" "$pkgdir/usr/share/hyprgreet/$f"
+    done < <(find themes -type f -print0)
+
+    # Plymouth theme assets
+    while IFS= read -r -d '' f; do
+        install -Dm644 "$f" "$pkgdir/usr/share/plymouth/themes/hyprgreet/$(basename "$f")"
+    done < <(find plymouth/hyprgreet -maxdepth 1 -type f -print0)
+
+    # PAM and systemd-tmpfiles configs
+    # Do not overwrite /etc/pam.d/greetd or /etc/greetd/config.toml directly (owned by greetd)
+    install -Dm644 pam/hyprgreet-lock "$pkgdir/etc/pam.d/hyprgreet-lock"
+    install -Dm644 system/tmpfiles-hyprgreet.conf "$pkgdir/usr/lib/tmpfiles.d/hyprgreet.conf"
+
+    # Documentation and example configs
+    install -Dm644 system/hypridle.conf "$pkgdir/usr/share/doc/hyprgreet/hypridle.conf"
+    install -Dm644 system/greetd-config.toml "$pkgdir/usr/share/doc/hyprgreet/greetd-config.toml"
+    install -Dm644 pam/greetd "$pkgdir/usr/share/doc/hyprgreet/pam-greetd"
+    install -Dm644 README.md "$pkgdir/usr/share/doc/hyprgreet/README.md"
+
+    # License
+    install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}
