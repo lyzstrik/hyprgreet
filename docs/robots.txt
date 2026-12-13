@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://lyzstrik.github.io/hyprgreet/sitemap.xml
