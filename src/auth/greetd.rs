@@ -10,12 +10,22 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use crate::auth::pam::{extract_lockout_message, zeroize_bytes, zeroize_string};
+use crate::auth::pam::{extract_lockout_message, zeroize_bytes};
 use crate::platform::sessions::{save_last_session_id, SessionEntry};
 
 const PASSWORD_ONLY_FLAG: &str = "/run/hyprgreet/password-only";
 
-#[derive(Debug, Serialize)]
+#[derive(Serialize)]
+#[serde(transparent)]
+struct Password(String);
+
+impl Drop for Password {
+    fn drop(&mut self) {
+        crate::security::wipe_string(&mut self.0);
+    }
+}
+
+#[derive(Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum Request {
     CreateSession {
@@ -23,24 +33,13 @@ enum Request {
     },
     PostAuthMessageResponse {
         #[serde(skip_serializing_if = "Option::is_none")]
-        response: Option<String>,
+        response: Option<Password>,
     },
     StartSession {
         cmd: Vec<String>,
         env: Vec<String>,
     },
     CancelSession,
-}
-
-impl Drop for Request {
-    fn drop(&mut self) {
-        if let Self::PostAuthMessageResponse {
-            response: Some(ref mut secret),
-        } = self
-        {
-            zeroize_string(secret);
-        }
-    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -74,11 +73,10 @@ enum SessionState {
     Authenticated,
 }
 
-#[derive(Debug)]
 enum WorkerCmd {
     StartFingerprint { username: String },
     StartPassword { username: String },
-    SubmitPassword { password: String },
+    SubmitPassword { password: Password },
     Launch { session: SessionEntry },
 }
 
@@ -99,7 +97,7 @@ pub struct GreetdClient {
     sock_path: String,
     in_fp_wait: Arc<AtomicBool>,
     want_password_mode: Arc<AtomicBool>,
-    pending_password: Arc<Mutex<Option<String>>>,
+    pending_password: Arc<Mutex<Option<Password>>>,
 }
 
 impl GreetdClient {
@@ -111,7 +109,7 @@ impl GreetdClient {
         let (cmd_tx, cmd_rx) = mpsc::channel();
         let in_fp_wait = Arc::new(AtomicBool::new(false));
         let want_password_mode = Arc::new(AtomicBool::new(false));
-        let pending_password: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+        let pending_password: Arc<Mutex<Option<Password>>> = Arc::new(Mutex::new(None));
 
         let (in_fp_bg, want_pw_bg, pending_pw_bg, sock_bg) = (
             Arc::clone(&in_fp_wait),
@@ -237,7 +235,7 @@ impl GreetdClient {
                 if let Ok(mut conn) = UnixStream::connect(&sock) {
                     let _ = conn.set_read_timeout(Some(Duration::from_millis(400)));
                     let _ = conn.set_write_timeout(Some(Duration::from_millis(400)));
-                    let _ = roundtrip(&mut conn, &Request::CancelSession);
+                    let _ = roundtrip(&mut conn, Request::CancelSession);
                 }
             });
         }
@@ -247,6 +245,7 @@ impl GreetdClient {
     }
 
     pub fn submit_password(&self, password: String) {
+        let password = Password(password);
         if self.in_fp_wait.load(Ordering::SeqCst) {
             replace_pending_pw(&self.pending_password, Some(password));
         } else {
@@ -264,10 +263,10 @@ fn cancel_active(stream: &mut Option<UnixStream>, sock: &str, state: &mut Sessio
         return;
     }
     if let Some(ref mut conn) = stream {
-        let _ = roundtrip(conn, &Request::CancelSession);
+        let _ = roundtrip(conn, Request::CancelSession);
     } else if !sock.is_empty() {
         if let Ok(mut conn) = UnixStream::connect(sock) {
-            let _ = roundtrip(&mut conn, &Request::CancelSession);
+            let _ = roundtrip(&mut conn, Request::CancelSession);
         }
     }
     *state = SessionState::Idle;
@@ -295,7 +294,7 @@ fn launch(
         cmd: session.command_args(),
         env: session.session_env(),
     };
-    match roundtrip(conn, &req) {
+    match roundtrip(conn, req) {
         Ok(Response::Success) => {
             let _ = tx.send(GreetdEvent::SessionStarted);
             true
@@ -326,7 +325,7 @@ fn drive_create(
     fp_mode: bool,
     tx: &Sender<GreetdEvent>,
     want_pw: &Arc<AtomicBool>,
-    pending_pw: &Arc<Mutex<Option<String>>>,
+    pending_pw: &Arc<Mutex<Option<Password>>>,
 ) -> SessionState {
     let mut sent_fp_ready = false;
     for attempt in 0..64 {
@@ -363,21 +362,21 @@ fn drive_create(
                     return submit_secret(stream, pw, tx, pending_pw);
                 }
                 if fp_mode && !had_fp_mismatch && !want_pw.load(Ordering::SeqCst) {
-                    let _ = roundtrip(conn, &Request::CancelSession);
+                    let _ = roundtrip(conn, Request::CancelSession);
                     continue;
                 }
                 let _ = tx.send(GreetdEvent::NeedPassword(prompt));
                 return SessionState::WaitingSecret;
             }
             AuthOutcome::SessionAlreadyActive if attempt < 63 => {
-                let _ = roundtrip(conn, &Request::CancelSession);
+                let _ = roundtrip(conn, Request::CancelSession);
             }
             AuthOutcome::Cancelled => {
                 *stream = None;
                 return SessionState::Idle;
             }
             AuthOutcome::Failed(msg) => {
-                let _ = roundtrip(conn, &Request::CancelSession);
+                let _ = roundtrip(conn, Request::CancelSession);
                 if !(fp_mode && want_pw.load(Ordering::SeqCst)) {
                     let _ = tx.send(GreetdEvent::Error(msg));
                 }
@@ -391,7 +390,7 @@ fn drive_create(
                 return SessionState::Idle;
             }
             AuthOutcome::SessionAlreadyActive => {
-                let _ = roundtrip(conn, &Request::CancelSession);
+                let _ = roundtrip(conn, Request::CancelSession);
                 let _ = tx.send(GreetdEvent::Error("Session busy — try again".into()));
                 return SessionState::Idle;
             }
@@ -402,12 +401,12 @@ fn drive_create(
 
 fn submit_secret(
     stream: &mut Option<UnixStream>,
-    mut password: String,
+    password: Password,
     tx: &Sender<GreetdEvent>,
-    pending_pw: &Arc<Mutex<Option<String>>>,
+    pending_pw: &Arc<Mutex<Option<Password>>>,
 ) -> SessionState {
     let Some(conn) = stream.as_mut() else {
-        zeroize_string(&mut password);
+        drop(password);
         let _ = tx.send(GreetdEvent::Error("Connection lost".into()));
         return SessionState::Idle;
     };
@@ -435,7 +434,7 @@ fn submit_secret(
             SessionState::Idle
         }
         AuthOutcome::Failed(msg) => {
-            let _ = roundtrip(conn, &Request::CancelSession);
+            let _ = roundtrip(conn, Request::CancelSession);
             let _ = tx.send(GreetdEvent::Error(msg));
             SessionState::Idle
         }
@@ -445,7 +444,7 @@ fn submit_secret(
             SessionState::Idle
         }
         AuthOutcome::SessionAlreadyActive => {
-            let _ = roundtrip(conn, &Request::CancelSession);
+            let _ = roundtrip(conn, Request::CancelSession);
             let _ = tx.send(GreetdEvent::Error("Session reset — try again".into()));
             SessionState::Idle
         }
@@ -464,7 +463,7 @@ fn drive_auth_loop(
     let mut pam_notices: Vec<String> = Vec::new();
 
     while let Some(req) = next_req.take() {
-        match roundtrip(conn, &req) {
+        match roundtrip(conn, req) {
             Ok(Response::Success) => {
                 let _ = tx.send(GreetdEvent::Authenticated);
                 return AuthOutcome::Authenticated;
@@ -557,8 +556,19 @@ fn simplify_pam_msg(msg: &str) -> String {
     }
 }
 
-fn roundtrip(stream: &mut UnixStream, req: &Request) -> Result<Response, String> {
-    let mut payload = serde_json::to_vec(req).map_err(|e| format!("JSON encode error: {e}"))?;
+fn roundtrip(stream: &mut UnixStream, req: Request) -> Result<Response, String> {
+    // Reserve room for worst-case JSON escaping to avoid reallocating secrets.
+    let capacity = match &req {
+        Request::PostAuthMessageResponse { response: Some(pw) } => 128 + 6 * pw.0.len(),
+        _ => 128,
+    };
+    let mut payload = Vec::with_capacity(capacity);
+    let encoded = serde_json::to_writer(&mut payload, &req);
+    drop(req);
+    if let Err(e) = encoded {
+        zeroize_bytes(&mut payload);
+        return Err(format!("JSON encode error: {e}"));
+    }
     let write_res = stream
         .write_all(&(payload.len() as u32).to_ne_bytes())
         .and_then(|_| stream.write_all(&payload))
@@ -581,15 +591,11 @@ fn roundtrip(stream: &mut UnixStream, req: &Request) -> Result<Response, String>
     serde_json::from_slice(&body).map_err(|e| format!("greetd JSON decode error: {e}"))
 }
 
-fn replace_pending_pw(slot: &Arc<Mutex<Option<String>>>, next: Option<String>) {
-    let mut guard = slot.lock().unwrap();
-    if let Some(ref mut old) = *guard {
-        zeroize_string(old);
-    }
-    *guard = next;
+fn replace_pending_pw(slot: &Arc<Mutex<Option<Password>>>, next: Option<Password>) {
+    *slot.lock().unwrap() = next;
 }
 
-fn clear_pending_pw(slot: &Arc<Mutex<Option<String>>>) {
+fn clear_pending_pw(slot: &Arc<Mutex<Option<Password>>>) {
     replace_pending_pw(slot, None);
 }
 

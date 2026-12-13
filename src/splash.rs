@@ -187,5 +187,57 @@ fn desktop_is_ready() -> bool {
         return false;
     }
     let text = String::from_utf8_lossy(&out.stdout);
-    text.contains("wayle-bar") && (text.contains("awww-daemon") || text.contains("swww-daemon"))
+    layers_indicate_ready(&text, &[])
+}
+
+fn layers_indicate_ready(layers_json: &str, custom_layers: &[String]) -> bool {
+    const DEFAULTS: &[&str] = &[
+        "wayle-bar",
+        "waybar",
+        "quickshell",
+        "ags",
+        "hyprpanel",
+        "eww",
+        "ironbar",
+        "ashell",
+        "swaync",
+        "awww-daemon",
+        "swww-daemon",
+        "hyprpaper",
+        "mpvpaper",
+        "wbg",
+    ];
+    // Match namespace fragments, including per-output suffixes.
+    let matches = |name: &str| !name.is_empty() && layers_json.contains(name);
+    if custom_layers.is_empty() {
+        DEFAULTS.iter().any(|name| matches(name))
+    } else {
+        custom_layers.iter().any(|name| matches(name.trim()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::layers_indicate_ready;
+
+    #[test]
+    fn bar_or_wallpaper_suffices_after_minimum_dwell() {
+        for layer in [
+            "waybar",
+            "wayle-bar",
+            "hyprpaper",
+            "swww-daemon",
+            "waybar hyprpaper",
+        ] {
+            assert!(layers_indicate_ready(layer, &[]));
+        }
+        assert!(!layers_indicate_ready("hyprgreet", &[]));
+    }
+
+    #[test]
+    fn custom_layers_replace_defaults() {
+        let custom = ["".into(), "panel-a".into(), "panel-b".into()];
+        assert!(!layers_indicate_ready("waybar", &custom));
+        assert!(layers_indicate_ready("panel-b", &custom));
+    }
 }

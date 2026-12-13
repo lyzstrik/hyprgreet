@@ -1,7 +1,9 @@
 mod auth;
 mod cli;
 mod config;
+mod doctor;
 mod platform;
+mod security;
 mod splash;
 mod theme;
 mod ui;
@@ -20,6 +22,7 @@ use ui::state::AppMode;
 enum RunKind {
     Ui(AppMode),
     Splash { demo: bool },
+    Doctor,
     CliInit(Vec<String>),
     CliTheme(Vec<String>),
 }
@@ -32,6 +35,7 @@ fn parse_mode() -> Result<RunKind, ExitCode> {
         Some("--preview") => Ok(RunKind::Ui(AppMode::Preview)),
         Some("--splash") => Ok(RunKind::Splash { demo: false }),
         Some("--splash-preview") => Ok(RunKind::Splash { demo: true }),
+        Some("doctor" | "check") => Ok(RunKind::Doctor),
         Some("init") => Ok(RunKind::CliInit(args[1..].to_vec())),
         Some("theme") => Ok(RunKind::CliTheme(args[1..].to_vec())),
         Some("-V") | Some("--version") => {
@@ -48,6 +52,7 @@ fn parse_mode() -> Result<RunKind, ExitCode> {
                  hyprgreet --splash-preview     Preview the post-login welcome transition\n  \
                  hyprgreet --preview            Open non-locking UI preview with live hot-reload\n\n\
                  COMMANDS:\n  \
+                 hyprgreet doctor               Check configuration and services (alias: check)\n  \
                  hyprgreet init [--force]       Create starter ~/.config/hyprgreet/config.toml\n  \
                  hyprgreet theme list           List installed themes\n  \
                  hyprgreet theme set <name>     Switch active theme in config.toml\n  \
@@ -84,7 +89,14 @@ fn main() -> ExitCode {
     match kind {
         RunKind::CliInit(args) => return cli::run_init(&args),
         RunKind::CliTheme(args) => return cli::run_theme(&args),
-        _ => {}
+        RunKind::Doctor => return doctor::run(),
+        RunKind::Ui(mode) => {
+            security::harden_process();
+            if mode == AppMode::Greeter {
+                security::apply_greeter_landlock();
+            }
+        }
+        RunKind::Splash { .. } => {}
     }
 
     // Keep an advisory flock for the full lifetime of `--lock` so `hypridle` + keybinds never race.
@@ -102,7 +114,7 @@ fn main() -> ExitCode {
         RunKind::Ui(AppMode::Lock) => "dev.lyzstrik.hyprgreet.lock",
         RunKind::Ui(AppMode::Preview) => "dev.lyzstrik.hyprgreet.preview",
         RunKind::Splash { .. } => "dev.lyzstrik.hyprgreet.splash",
-        RunKind::CliInit(_) | RunKind::CliTheme(_) => unreachable!(),
+        RunKind::Doctor | RunKind::CliInit(_) | RunKind::CliTheme(_) => unreachable!(),
     };
 
     let app = gtk4::Application::builder()
@@ -130,7 +142,7 @@ fn main() -> ExitCode {
             };
             build_app_ui(app, mode, lock_opt, Rc::clone(&auth_for_cb));
         }
-        RunKind::CliInit(_) | RunKind::CliTheme(_) => unreachable!(),
+        RunKind::Doctor | RunKind::CliInit(_) | RunKind::CliTheme(_) => unreachable!(),
     });
 
     let code = app.run_with_args::<&str>(&[]);

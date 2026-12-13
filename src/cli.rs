@@ -7,6 +7,12 @@ use crate::theme::{
     discover_themes, find_theme_dir, is_safe_theme_name, user_config_dir, ThemeSource,
 };
 
+pub fn active_theme() -> String {
+    Config::load()
+        .effective_theme()
+        .unwrap_or_else(|| "default".into())
+}
+
 pub fn run_init(args: &[String]) -> ExitCode {
     let force = args.iter().any(|a| a == "--force" || a == "-f");
     let Some(cfg_path) = user_config_file() else {
@@ -32,9 +38,7 @@ pub fn run_init(args: &[String]) -> ExitCode {
         }
     }
 
-    let initial_theme = Config::load()
-        .effective_theme()
-        .unwrap_or_else(|| "default".into());
+    let initial_theme = active_theme();
     if let Err(err) = fs::write(&cfg_path, default_config_template(&initial_theme)) {
         eprintln!(
             "hyprgreet init: failed to write {}: {err}",
@@ -88,9 +92,7 @@ pub fn run_theme(args: &[String]) -> ExitCode {
 
 fn cmd_theme_list() -> ExitCode {
     let themes = discover_themes();
-    let active = Config::load()
-        .effective_theme()
-        .unwrap_or_else(|| "default".into());
+    let active = active_theme();
 
     if themes.is_empty() {
         println!("No themes found.");

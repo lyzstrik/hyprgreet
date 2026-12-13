@@ -146,6 +146,12 @@ unsafe extern "C" fn password_conv(
 /// Enforces `PAM_DISALLOW_NULL_AUTHTOK`, surfaces `pam_faillock` lockout timers, and zeroizes
 /// owned secret memory before returning.
 pub fn verify_password(username: &str, mut password: String) -> Result<(), PamAuthError> {
+    let result = verify_inner(username, &password);
+    crate::security::wipe_string(&mut password);
+    result
+}
+
+fn verify_inner(username: &str, password: &str) -> Result<(), PamAuthError> {
     let service = if std::path::Path::new("/etc/pam.d/hyprgreet-lock").exists() {
         "hyprgreet-lock"
     } else {
@@ -156,12 +162,11 @@ pub fn verify_password(username: &str, mut password: String) -> Result<(), PamAu
         CString::new(service).map_err(|_| PamAuthError::Other("invalid PAM service".into()))?;
     let c_user =
         CString::new(username).map_err(|_| PamAuthError::Other("invalid username".into()))?;
-    let mut pass_bytes = password.as_bytes().to_vec();
-    zeroize_string(&mut password);
-    if pass_bytes.is_empty() || pass_bytes.contains(&0) {
-        zeroize_bytes(&mut pass_bytes);
+    if password.is_empty() || password.as_bytes().contains(&0) {
         return Err(PamAuthError::InvalidCredentials);
     }
+    let mut pass_bytes = Vec::with_capacity(password.len() + 1);
+    pass_bytes.extend_from_slice(password.as_bytes());
     pass_bytes.push(0);
 
     let mut conv_data = ConvData {
@@ -255,13 +260,6 @@ pub fn extract_lockout_message(messages: &[String]) -> Option<String> {
         }
     }
     Some("Account temporarily locked — try again later".into())
-}
-
-pub fn zeroize_string(s: &mut String) {
-    // SAFETY: Replacing all UTF-8 bytes with ASCII NUL (0x00) preserves valid UTF-8.
-    let bytes = unsafe { s.as_bytes_mut() };
-    zeroize_bytes(bytes);
-    s.clear();
 }
 
 pub fn zeroize_bytes(buf: &mut [u8]) {
