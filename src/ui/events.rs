@@ -8,7 +8,7 @@ use std::time::Duration;
 use crate::auth::fprint::FprintEvent;
 use crate::auth::greetd::GreetdEvent;
 
-use super::state::{AppMode, AuthMethod, LockMsg, SharedUi};
+use super::state::{AppMode, AuthMethod, FpIconTone, LockMsg, SharedUi};
 
 pub fn attach_key_controller(window: &gtk4::Window, ui: Rc<SharedUi>) {
     let ctrl = gtk4::EventControllerKey::new();
@@ -65,13 +65,13 @@ fn handle_preview_shortcut(ui: &Rc<SharedUi>, keyval: gdk::Key) -> bool {
         return true;
     }
     if keyval == gdk::Key::F2 {
-        ui.set_fp_icon(false, &ui.theme.red);
+        ui.set_fp_icon(false, FpIconTone::Red);
         ui.set_status("Incorrect — try again", "error");
         ui.trigger_shake();
         return true;
     }
     if keyval == gdk::Key::F3 {
-        ui.set_fp_icon(true, &ui.theme.green);
+        ui.set_fp_icon(true, FpIconTone::Green);
         ui.set_status("Verified", "success");
         let ui_back = Rc::clone(ui);
         glib::timeout_add_local_once(Duration::from_millis(160), move || {
@@ -140,7 +140,7 @@ pub fn poll_greetd_events(ui: Rc<SharedUi>, rx: Receiver<GreetdEvent>, app: gtk4
                     }
                 }
                 GreetdEvent::Authenticated => {
-                    ui.set_fp_icon(true, &ui.theme.green);
+                    ui.set_fp_icon(true, FpIconTone::Green);
                     ui.set_status("Starting session...", "success");
                     let ui_c = Rc::clone(&ui);
                     glib::timeout_add_local_once(Duration::from_millis(130), move || {
@@ -180,7 +180,7 @@ pub fn poll_lock_events(ui: Rc<SharedUi>, rx: Receiver<LockMsg>) {
                             }
                         }
                         FprintEvent::Match => {
-                            ui.set_fp_icon(true, &ui.theme.green);
+                            ui.set_fp_icon(true, FpIconTone::Green);
                             ui.set_status("Verified", "success");
                             let ui_u = Rc::clone(&ui);
                             glib::timeout_add_local_once(Duration::from_millis(130), move || {
@@ -197,7 +197,7 @@ pub fn poll_lock_events(ui: Rc<SharedUi>, rx: Receiver<LockMsg>) {
                         FprintEvent::NoMatch { remaining } => {
                             ui.fp_remaining.set(remaining);
                             if ui.method.get() == AuthMethod::Fingerprint {
-                                ui.set_fp_icon(false, &ui.theme.red);
+                                ui.set_fp_icon(false, FpIconTone::Red);
                                 ui.trigger_shake();
                                 if remaining > 0 {
                                     ui.set_status(

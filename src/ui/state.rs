@@ -11,10 +11,13 @@ use std::time::Duration;
 use crate::auth::fprint::{self, FprintEvent};
 use crate::auth::greetd::GreetdClient;
 use crate::auth::pam;
+use crate::config::{ClockConfig, Config};
 use crate::platform::sessions::{current_username, SessionEntry};
 use crate::theme::Theme;
 
-use super::widgets::build_avatar_widget;
+use super::widgets::{
+    apply_stage_position, build_avatar_widget, format_date, format_time, set_background_child,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppMode {
@@ -29,6 +32,13 @@ pub enum AuthMethod {
     Password,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FpIconTone {
+    Blue,
+    Green,
+    Red,
+}
+
 pub enum LockMsg {
     Fprint { gen: u64, event: FprintEvent },
     PamOk { gen: u64 },
@@ -37,7 +47,10 @@ pub enum LockMsg {
 
 pub struct SharedUi {
     pub mode: AppMode,
-    pub theme: Theme,
+    pub theme: RefCell<Theme>,
+    pub config: RefCell<Config>,
+    pub clock_cfg: Rc<RefCell<ClockConfig>>,
+    pub css_provider: RefCell<Option<gtk4::CssProvider>>,
     pub users: Vec<String>,
     pub user_idx: Cell<usize>,
     pub sessions: Vec<SessionEntry>,
@@ -48,8 +61,13 @@ pub struct SharedUi {
     pub fp_remaining: Cell<u8>,
     pub attempt_gen: Cell<u64>,
     pub unlocked: Cell<bool>,
+    pub fp_icon_verified: Cell<bool>,
+    pub fp_icon_tone: Cell<FpIconTone>,
 
+    pub bg_holder: gtk4::Box,
     pub center_stage: gtk4::Box,
+    pub clock_lbl: gtk4::Label,
+    pub date_lbl: gtk4::Label,
     pub avatar_ring: gtk4::Box,
     pub avatar_container: gtk4::Box,
     pub fp_badge: gtk4::Box,
@@ -62,6 +80,9 @@ pub struct SharedUi {
     pub method_thumb: gtk4::Box,
     pub btn_fp: gtk4::Button,
     pub btn_pw: gtk4::Button,
+    pub session_widget: RefCell<Option<gtk4::Widget>>,
+    pub kb_widget: RefCell<Option<gtk4::Widget>>,
+    pub power_widget: RefCell<Option<gtk4::Widget>>,
 
     pub greetd: Option<GreetdClient>,
     pub fp_cancel: RefCell<Option<Arc<AtomicBool>>>,
@@ -74,10 +95,16 @@ impl SharedUi {
     pub fn new(
         mode: AppMode,
         theme: Theme,
+        config: Config,
+        clock_cfg: Rc<RefCell<ClockConfig>>,
+        css_provider: Option<gtk4::CssProvider>,
         users: Vec<String>,
         sessions: Vec<SessionEntry>,
         initial_session_idx: usize,
+        bg_holder: gtk4::Box,
         center_stage: gtk4::Box,
+        clock_lbl: gtk4::Label,
+        date_lbl: gtk4::Label,
         avatar_ring: gtk4::Box,
         avatar_container: gtk4::Box,
         fp_badge: gtk4::Box,
@@ -93,9 +120,13 @@ impl SharedUi {
         greetd: Option<GreetdClient>,
         lock_tx: Option<Sender<LockMsg>>,
     ) -> Rc<Self> {
+        let max_fp = config.auth.max_fp_tries;
         Rc::new(Self {
             mode,
-            theme,
+            theme: RefCell::new(theme),
+            config: RefCell::new(config),
+            clock_cfg,
+            css_provider: RefCell::new(css_provider),
             users,
             user_idx: Cell::new(0),
             sessions,
@@ -103,10 +134,15 @@ impl SharedUi {
             method: Cell::new(AuthMethod::Fingerprint),
             auth_busy: Cell::new(false),
             fp_available: Cell::new(true),
-            fp_remaining: Cell::new(3),
+            fp_remaining: Cell::new(max_fp),
             attempt_gen: Cell::new(0),
             unlocked: Cell::new(false),
+            fp_icon_verified: Cell::new(false),
+            fp_icon_tone: Cell::new(FpIconTone::Blue),
+            bg_holder,
             center_stage,
+            clock_lbl,
+            date_lbl,
             avatar_ring,
             avatar_container,
             fp_badge,
@@ -119,6 +155,9 @@ impl SharedUi {
             method_thumb,
             btn_fp,
             btn_pw,
+            session_widget: RefCell::new(None),
+            kb_widget: RefCell::new(None),
+            power_widget: RefCell::new(None),
             greetd,
             fp_cancel: RefCell::new(None),
             lock_tx,
@@ -169,14 +208,73 @@ impl SharedUi {
         }
     }
 
-    pub fn set_fp_icon(&self, verified: bool, color: &str) {
+    pub fn set_fp_icon(&self, verified: bool, tone: FpIconTone) {
+        self.fp_icon_verified.set(verified);
+        self.fp_icon_tone.set(tone);
         let icon = if verified {
             "icons/check.svg"
         } else {
             "icons/fingerprint.svg"
         };
-        *self.fp_icon_pb.borrow_mut() = self.theme.load_icon_pixbuf(icon, color, 112);
+        let pb = {
+            let theme = self.theme.borrow();
+            let color = match tone {
+                FpIconTone::Blue => &theme.blue,
+                FpIconTone::Green => &theme.green,
+                FpIconTone::Red => &theme.red,
+            };
+            theme.load_icon_pixbuf(icon, color, 112)
+        };
+        *self.fp_icon_pb.borrow_mut() = pb;
         self.fp_icon_area.queue_draw();
+    }
+
+    pub fn reload_live(self: &Rc<Self>, new_cfg: Config, new_theme: Theme) {
+        let new_provider = new_theme.apply_to_display(&new_cfg);
+        if let Some(old) = self.css_provider.borrow_mut().replace_opt(new_provider) {
+            Theme::remove_css_provider(&old);
+        }
+
+        let old_bg_path = self.config.borrow().background.path.clone();
+        let old_avatar_size = self.config.borrow().layout.avatar_size;
+        let theme_name = new_theme.name.clone();
+
+        *self.clock_cfg.borrow_mut() = new_cfg.clock.clone();
+        self.clock_lbl.set_visible(new_cfg.clock.enabled);
+        self.date_lbl.set_visible(new_cfg.clock.enabled);
+        if new_cfg.clock.enabled {
+            self.clock_lbl.set_text(&format_time(&new_cfg.clock.format));
+            self.date_lbl
+                .set_text(&format_date(&new_cfg.clock.date_format));
+        }
+
+        apply_stage_position(&self.center_stage, new_cfg.layout.position);
+        self.avatar_ring.set_visible(new_cfg.layout.show_avatar);
+        if let Some(ref w) = *self.session_widget.borrow() {
+            w.set_visible(new_cfg.layout.show_session);
+        }
+        if let Some(ref w) = *self.kb_widget.borrow() {
+            w.set_visible(new_cfg.layout.show_keyboard);
+        }
+        if let Some(ref w) = *self.power_widget.borrow() {
+            w.set_visible(new_cfg.layout.show_power);
+        }
+
+        let bg_changed = old_bg_path != new_cfg.background.path;
+        let avatar_size_changed = old_avatar_size != new_cfg.layout.avatar_size;
+        if bg_changed {
+            set_background_child(&self.bg_holder, &new_cfg);
+        }
+
+        self.fp_remaining.set(new_cfg.auth.max_fp_tries);
+        *self.config.borrow_mut() = new_cfg;
+        *self.theme.borrow_mut() = new_theme;
+
+        if avatar_size_changed {
+            self.refresh_avatar();
+        }
+        self.set_fp_icon(self.fp_icon_verified.get(), self.fp_icon_tone.get());
+        self.set_status(&format!("Live reload: {theme_name}"), "scanning");
     }
 
     pub fn trigger_shake(&self) {
@@ -218,11 +316,13 @@ impl SharedUi {
     }
 
     pub fn refresh_avatar(&self) {
+        let size = self.config.borrow().layout.avatar_size;
+        self.avatar_container.set_size_request(size, size);
         while let Some(child) = self.avatar_container.first_child() {
             self.avatar_container.remove(&child);
         }
         self.avatar_container
-            .append(&build_avatar_widget(&self.current_user(), 112));
+            .append(&build_avatar_widget(&self.current_user(), size));
     }
 
     pub fn switch_to_fingerprint(self: &Rc<Self>) {
@@ -238,7 +338,7 @@ impl SharedUi {
         self.method_thumb.remove_css_class("pos-right");
         self.btn_fp.add_css_class("active");
         self.btn_pw.remove_css_class("active");
-        self.set_fp_icon(false, &self.theme.blue);
+        self.set_fp_icon(false, FpIconTone::Blue);
         self.set_status("Touch the sensor", "scanning");
 
         match self.mode {
@@ -373,5 +473,15 @@ impl SharedUi {
         if let Some(cb) = self.on_unlock.borrow().as_ref() {
             cb();
         }
+    }
+}
+
+trait OptionReplaceExt<T> {
+    fn replace_opt(&mut self, next: Option<T>) -> Option<T>;
+}
+
+impl<T> OptionReplaceExt<T> for Option<T> {
+    fn replace_opt(&mut self, next: Option<T>) -> Option<T> {
+        std::mem::replace(self, next)
     }
 }

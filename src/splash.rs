@@ -6,14 +6,18 @@ use std::process::Command;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use crate::config::Config;
 use crate::platform::layer_shell::configure_fullscreen_overlay;
 use crate::platform::sessions::current_username;
 use crate::theme::Theme;
-use crate::ui::widgets::{build_avatar_frame, build_avatar_widget, make_background_overlay};
+use crate::ui::widgets::{
+    build_avatar_frame, build_avatar_widget, make_background_overlay_with_config,
+};
 
 pub fn build_splash_ui(app: &gtk4::Application, demo: bool) {
-    let theme = Theme::load();
-    theme.apply_to_display();
+    let config = Config::load();
+    let theme = Theme::load_for_mode_with_config(false, &config);
+    let _provider = theme.apply_to_display(&config);
 
     let monitors: Vec<gdk::Monitor> = gdk::Display::default()
         .map(|d| {
@@ -25,12 +29,12 @@ pub fn build_splash_ui(app: &gtk4::Application, demo: bool) {
         .unwrap_or_default();
 
     let mut curtains = Vec::new();
-    let (win, curtain, segs, avatar_ring) = build_primary_splash(app, monitors.first());
+    let (win, curtain, segs, avatar_ring) = build_primary_splash(app, monitors.first(), &config);
     win.present();
     curtains.push(curtain);
 
     for mon in monitors.iter().skip(1) {
-        let (sec, sec_curtain) = build_secondary_splash(app, mon);
+        let (sec, sec_curtain) = build_secondary_splash(app, mon, &config);
         sec.present();
         curtains.push(sec_curtain);
     }
@@ -41,6 +45,7 @@ pub fn build_splash_ui(app: &gtk4::Application, demo: bool) {
 fn build_primary_splash(
     app: &gtk4::Application,
     monitor: Option<&gdk::Monitor>,
+    config: &Config,
 ) -> (gtk4::Window, gtk4::Overlay, Vec<gtk4::Box>, gtk4::Box) {
     let win = gtk4::Window::builder()
         .application(app)
@@ -49,7 +54,7 @@ fn build_primary_splash(
     win.add_css_class("hyprgreet-splash");
     configure_fullscreen_overlay(&win, "hyprgreet-splash", monitor);
 
-    let curtain = make_background_overlay();
+    let (curtain, _bg_holder) = make_background_overlay_with_config(config);
     curtain.add_css_class("splash-curtain");
 
     let center = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
@@ -57,8 +62,10 @@ fn build_primary_splash(
     center.set_valign(gtk4::Align::Center);
 
     let user = current_username();
-    let (avatar_ring, avatar_box) = build_avatar_frame();
-    avatar_box.append(&build_avatar_widget(&user, 112));
+    let sz = config.layout.avatar_size;
+    let (avatar_ring, avatar_box) = build_avatar_frame(sz);
+    avatar_box.append(&build_avatar_widget(&user, sz));
+    avatar_ring.set_visible(config.layout.show_avatar);
     center.append(&avatar_ring);
 
     let welcome = gtk4::Label::new(Some(&format!("Welcome, {user}")));
@@ -89,6 +96,7 @@ fn build_primary_splash(
 fn build_secondary_splash(
     app: &gtk4::Application,
     monitor: &gdk::Monitor,
+    config: &Config,
 ) -> (gtk4::Window, gtk4::Overlay) {
     let win = gtk4::Window::builder()
         .application(app)
@@ -97,7 +105,7 @@ fn build_secondary_splash(
     win.add_css_class("hyprgreet-splash");
     configure_fullscreen_overlay(&win, "hyprgreet-splash", Some(monitor));
 
-    let curtain = make_background_overlay();
+    let (curtain, _bg_holder) = make_background_overlay_with_config(config);
     curtain.add_css_class("splash-curtain");
     win.set_child(Some(&curtain));
     (win, curtain)

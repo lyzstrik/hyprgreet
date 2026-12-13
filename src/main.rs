@@ -1,4 +1,6 @@
 mod auth;
+mod cli;
+mod config;
 mod platform;
 mod splash;
 mod theme;
@@ -14,10 +16,12 @@ use platform::session_lock::{InstanceLock, InstanceLockStatus, SessionLock};
 use ui::build_app_ui;
 use ui::state::AppMode;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum RunKind {
     Ui(AppMode),
     Splash { demo: bool },
+    CliInit(Vec<String>),
+    CliTheme(Vec<String>),
 }
 
 fn parse_mode() -> Result<RunKind, ExitCode> {
@@ -28,21 +32,37 @@ fn parse_mode() -> Result<RunKind, ExitCode> {
         Some("--preview") => Ok(RunKind::Ui(AppMode::Preview)),
         Some("--splash") => Ok(RunKind::Splash { demo: false }),
         Some("--splash-preview") => Ok(RunKind::Splash { demo: true }),
+        Some("init") => Ok(RunKind::CliInit(args[1..].to_vec())),
+        Some("theme") => Ok(RunKind::CliTheme(args[1..].to_vec())),
+        Some("-V") | Some("--version") => {
+            println!("hyprgreet {}", env!("CARGO_PKG_VERSION"));
+            Err(ExitCode::SUCCESS)
+        }
         Some("-h") | Some("--help") => {
             println!(
-                "hyprgreet — unified GTK4 Wayland greeter & lockscreen\n\n\
-                 USAGE:\n  hyprgreet --greeter         Run as a greetd Wayland greeter\n  \
-                 hyprgreet --lock            Lock active Wayland session (ext-session-lock-v1)\n  \
-                 hyprgreet --splash          Post-login welcome overlay until desktop is ready\n  \
-                 hyprgreet --splash-preview  Preview the post-login welcome transition\n  \
-                 hyprgreet --preview         Open non-locking UI preview window\n\n\
-                 THEMING:\n  Place style.css, theme.toml, and icons/*.svg in ~/.config/hyprgreet/\n  \
-                 or set HYPRGREET_THEME=<name> for ~/.config/hyprgreet/themes/<name>/"
+                "hyprgreet {} — unified GTK4 Wayland greeter & lockscreen\n\n\
+                 USAGE:\n  \
+                 hyprgreet --greeter            Run as a greetd Wayland greeter\n  \
+                 hyprgreet --lock               Lock active Wayland session (ext-session-lock-v1)\n  \
+                 hyprgreet --splash             Post-login welcome overlay until desktop is ready\n  \
+                 hyprgreet --splash-preview     Preview the post-login welcome transition\n  \
+                 hyprgreet --preview            Open non-locking UI preview with live hot-reload\n\n\
+                 COMMANDS:\n  \
+                 hyprgreet init [--force]       Create starter ~/.config/hyprgreet/config.toml\n  \
+                 hyprgreet theme list           List installed themes\n  \
+                 hyprgreet theme set <name>     Switch active theme in config.toml\n  \
+                 hyprgreet theme new <name>     Scaffold a new custom theme in ~/.config/hyprgreet/themes/\n\n\
+                 OPTIONS:\n  \
+                 -h, --help                     Show this help\n  \
+                 -V, --version                  Print version\n\n\
+                 CONFIG & THEMING:\n  \
+                 Edit ~/.config/hyprgreet/config.toml or set HYPRGREET_THEME=<name>",
+                env!("CARGO_PKG_VERSION")
             );
             Err(ExitCode::SUCCESS)
         }
         Some(other) => {
-            eprintln!("hyprgreet: unknown option '{other}' (try --help)");
+            eprintln!("hyprgreet: unknown option or command '{other}' (try --help)");
             Err(ExitCode::FAILURE)
         }
         None => {
@@ -61,6 +81,12 @@ fn main() -> ExitCode {
         Err(code) => return code,
     };
 
+    match kind {
+        RunKind::CliInit(args) => return cli::run_init(&args),
+        RunKind::CliTheme(args) => return cli::run_theme(&args),
+        _ => {}
+    }
+
     // Keep an advisory flock for the full lifetime of `--lock` so `hypridle` + keybinds never race.
     let _instance_lock = if kind == RunKind::Ui(AppMode::Lock) {
         match InstanceLock::try_acquire() {
@@ -76,6 +102,7 @@ fn main() -> ExitCode {
         RunKind::Ui(AppMode::Lock) => "dev.lyzstrik.hyprgreet.lock",
         RunKind::Ui(AppMode::Preview) => "dev.lyzstrik.hyprgreet.preview",
         RunKind::Splash { .. } => "dev.lyzstrik.hyprgreet.splash",
+        RunKind::CliInit(_) | RunKind::CliTheme(_) => unreachable!(),
     };
 
     let app = gtk4::Application::builder()
@@ -86,9 +113,11 @@ fn main() -> ExitCode {
     let lock_authenticated = Rc::new(Cell::new(false));
     let auth_for_cb = Rc::clone(&lock_authenticated);
 
-    app.connect_activate(move |app| match kind {
-        RunKind::Splash { demo } => splash::build_splash_ui(app, demo),
+    let kind_for_cb = kind.clone();
+    app.connect_activate(move |app| match &kind_for_cb {
+        RunKind::Splash { demo } => splash::build_splash_ui(app, *demo),
         RunKind::Ui(mode) => {
+            let mode = *mode;
             let lock_opt = if mode == AppMode::Lock {
                 if !SessionLock::is_supported() {
                     eprintln!("hyprgreet: compositor does not support ext-session-lock-v1");
@@ -101,6 +130,7 @@ fn main() -> ExitCode {
             };
             build_app_ui(app, mode, lock_opt, Rc::clone(&auth_for_cb));
         }
+        RunKind::CliInit(_) | RunKind::CliTheme(_) => unreachable!(),
     });
 
     let code = app.run_with_args::<&str>(&[]);

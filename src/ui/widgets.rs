@@ -5,39 +5,66 @@ use std::process::Command;
 use std::rc::Rc;
 use std::time::Duration;
 
+use crate::config::{ClockConfig, Config, LayoutPosition};
 use crate::platform::keyboard::{self, KeyboardLayout};
-use crate::theme::{find_avatar, find_wallpaper, Theme};
+use crate::theme::{find_avatar, find_wallpaper_with_config, Theme};
 
 use super::state::{AppMode, SharedUi};
 
-pub fn make_background_overlay() -> gtk4::Overlay {
+pub fn make_background_overlay_with_config(config: &Config) -> (gtk4::Overlay, gtk4::Box) {
     let overlay = gtk4::Overlay::new();
     overlay.set_hexpand(true);
     overlay.set_vexpand(true);
 
-    if let Some(wall) = find_wallpaper() {
-        let pic = gtk4::Picture::for_filename(&wall);
-        pic.set_content_fit(gtk4::ContentFit::Cover);
-        pic.set_can_shrink(true);
-        pic.set_hexpand(true);
-        pic.set_vexpand(true);
-        overlay.set_child(Some(&pic));
-    } else {
-        let filler = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
-        filler.set_hexpand(true);
-        filler.set_vexpand(true);
-        overlay.set_child(Some(&filler));
-    }
+    let bg_holder = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+    bg_holder.set_hexpand(true);
+    bg_holder.set_vexpand(true);
+    set_background_child(&bg_holder, config);
+    overlay.set_child(Some(&bg_holder));
 
     let scrim = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
     scrim.add_css_class("bg-scrim");
     scrim.set_hexpand(true);
     scrim.set_vexpand(true);
     overlay.add_overlay(&scrim);
-    overlay
+    (overlay, bg_holder)
 }
 
-pub fn build_avatar_frame() -> (gtk4::Box, gtk4::Box) {
+pub fn set_background_child(bg_holder: &gtk4::Box, config: &Config) {
+    while let Some(child) = bg_holder.first_child() {
+        bg_holder.remove(&child);
+    }
+    if let Some(wall) = find_wallpaper_with_config(config) {
+        let pic = gtk4::Picture::for_filename(&wall);
+        pic.set_content_fit(gtk4::ContentFit::Cover);
+        pic.set_can_shrink(true);
+        pic.set_hexpand(true);
+        pic.set_vexpand(true);
+        bg_holder.append(&pic);
+    }
+}
+
+pub fn apply_stage_position(center: &gtk4::Box, position: LayoutPosition) {
+    match position {
+        LayoutPosition::Center => {
+            center.set_halign(gtk4::Align::Center);
+            center.set_margin_start(0);
+            center.set_margin_end(0);
+        }
+        LayoutPosition::Left => {
+            center.set_halign(gtk4::Align::Start);
+            center.set_margin_start(96);
+            center.set_margin_end(0);
+        }
+        LayoutPosition::Right => {
+            center.set_halign(gtk4::Align::End);
+            center.set_margin_start(0);
+            center.set_margin_end(96);
+        }
+    }
+}
+
+pub fn build_avatar_frame(size_px: i32) -> (gtk4::Box, gtk4::Box) {
     let ring = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
     ring.add_css_class("avatar-ring");
     ring.set_halign(gtk4::Align::Center);
@@ -45,7 +72,7 @@ pub fn build_avatar_frame() -> (gtk4::Box, gtk4::Box) {
     let container = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
     container.add_css_class("avatar-clip");
     container.set_overflow(gtk4::Overflow::Hidden);
-    container.set_size_request(112, 112);
+    container.set_size_request(size_px, size_px);
     container.set_hexpand(false);
     container.set_vexpand(false);
     container.set_halign(gtk4::Align::Center);
@@ -451,36 +478,51 @@ fn confirmed_btn<F: Fn() + 'static>(
 }
 
 /// Safe local clock using `glib::DateTime::now_local()` (zero `unsafe` libc calls).
-pub fn make_clock_widgets() -> (gtk4::Label, gtk4::Label) {
-    let time_lbl = gtk4::Label::new(Some(&format_time()));
+pub fn make_clock_widgets_with_config(
+    clock_cfg: Rc<RefCell<ClockConfig>>,
+) -> (gtk4::Label, gtk4::Label) {
+    let (init_time, init_date, enabled) = {
+        let cfg = clock_cfg.borrow();
+        (
+            format_time(&cfg.format),
+            format_date(&cfg.date_format),
+            cfg.enabled,
+        )
+    };
+    let time_lbl = gtk4::Label::new(Some(&init_time));
     time_lbl.add_css_class("clock-time");
     time_lbl.set_halign(gtk4::Align::Center);
+    time_lbl.set_visible(enabled);
 
-    let date_lbl = gtk4::Label::new(Some(&format_date()));
+    let date_lbl = gtk4::Label::new(Some(&init_date));
     date_lbl.add_css_class("clock-date");
     date_lbl.set_halign(gtk4::Align::Center);
+    date_lbl.set_visible(enabled);
 
     let (t_c, d_c) = (time_lbl.clone(), date_lbl.clone());
     glib::timeout_add_local(Duration::from_secs(1), move || {
-        t_c.set_text(&format_time());
-        d_c.set_text(&format_date());
+        let cfg = clock_cfg.borrow();
+        if cfg.enabled {
+            t_c.set_text(&format_time(&cfg.format));
+            d_c.set_text(&format_date(&cfg.date_format));
+        }
         glib::ControlFlow::Continue
     });
     (time_lbl, date_lbl)
 }
 
-fn format_time() -> String {
+pub fn format_time(fmt: &str) -> String {
     glib::DateTime::now_local()
         .ok()
-        .and_then(|dt| dt.format("%H:%M").ok())
+        .and_then(|dt| dt.format(fmt).ok())
         .map(|s| s.to_string())
         .unwrap_or_default()
 }
 
-fn format_date() -> String {
+pub fn format_date(fmt: &str) -> String {
     let raw = glib::DateTime::now_local()
         .ok()
-        .and_then(|dt| dt.format("%A, %d %B").ok())
+        .and_then(|dt| dt.format(fmt).ok())
         .map(|s| s.to_string())
         .unwrap_or_default();
     let mut chars = raw.chars();

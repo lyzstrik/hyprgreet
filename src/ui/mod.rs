@@ -3,12 +3,18 @@ pub mod state;
 pub mod widgets;
 
 use gtk4::gdk;
+use gtk4::glib;
 use gtk4::prelude::*;
 use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::mpsc;
+use std::time::{Duration, SystemTime};
 
 use crate::auth::greetd::GreetdClient;
+use crate::config::Config;
 use crate::platform::session_lock::SessionLock;
 use crate::platform::sessions::{
     current_username, discover_sessions, discover_users, load_last_session_id,
@@ -18,8 +24,8 @@ use crate::theme::Theme;
 use self::events::{attach_key_controller, poll_greetd_events, poll_lock_events};
 use self::state::{AppMode, AuthMethod, LockMsg, SharedUi};
 use self::widgets::{
-    build_keyboard_selector, build_power_controls, build_session_selector, make_background_overlay,
-    make_clock_widgets,
+    apply_stage_position, build_keyboard_selector, build_power_controls, build_session_selector,
+    make_background_overlay_with_config, make_clock_widgets_with_config,
 };
 
 pub fn build_app_ui(
@@ -31,8 +37,10 @@ pub fn build_app_ui(
     if let Some(settings) = gtk4::Settings::default() {
         settings.set_gtk_error_bell(false);
     }
-    let theme = Theme::load_for_mode(mode == AppMode::Greeter);
-    theme.apply_to_display();
+    let restricted = mode == AppMode::Greeter;
+    let config = Config::load_for_mode(restricted);
+    let theme = Theme::load_for_mode_with_config(restricted, &config);
+    let css_provider = theme.apply_to_display(&config);
 
     let (greetd_client, greetd_rx) = if mode == AppMode::Greeter {
         let (tx, rx) = mpsc::channel();
@@ -70,6 +78,8 @@ pub fn build_app_ui(
         &window,
         mode,
         theme,
+        config,
+        css_provider,
         users,
         sessions,
         initial_session_idx,
@@ -151,6 +161,14 @@ fn present_for_mode(
     lock_opt: Option<SessionLock>,
     lock_authenticated: Rc<Cell<bool>>,
 ) {
+    let start_auth = |ui_ref: &Rc<SharedUi>| {
+        if ui_ref.config.borrow().auth.fingerprint_first {
+            ui_ref.switch_to_fingerprint();
+        } else {
+            ui_ref.switch_to_password(None);
+        }
+    };
+
     match mode {
         AppMode::Lock => {
             let lock = lock_opt.expect("SessionLock required in Lock mode");
@@ -228,7 +246,11 @@ fn present_for_mode(
                         st.primary = Some((monitor.clone(), win.clone()));
                         (win, true)
                     } else {
-                        let sec = build_secondary_lock_window(&app_m);
+                        let sec = build_secondary_lock_window(
+                            &app_m,
+                            &ui_m.config.borrow(),
+                            Rc::clone(&ui_m.clock_cfg),
+                        );
                         st.secondaries.push((monitor.clone(), sec.clone()));
                         (sec, false)
                     }
@@ -247,20 +269,21 @@ fn present_for_mode(
                 return;
             }
             ui.play_entrance();
-            ui.switch_to_fingerprint();
+            start_auth(&ui);
         }
         AppMode::Greeter => {
             window.fullscreen();
             window.present();
             ui.play_entrance();
-            ui.switch_to_fingerprint();
+            start_auth(&ui);
         }
         AppMode::Preview => {
             window.set_default_size(1280, 760);
             window.set_title(Some("hyprgreet — preview"));
             window.present();
             ui.play_entrance();
-            ui.switch_to_fingerprint();
+            start_auth(&ui);
+            start_preview_hot_reload(ui);
         }
     }
 }
@@ -274,14 +297,18 @@ fn create_window(app: &gtk4::Application, mode: AppMode) -> gtk4::Window {
     win
 }
 
-fn build_secondary_lock_window(app: &gtk4::Application) -> gtk4::Window {
+fn build_secondary_lock_window(
+    app: &gtk4::Application,
+    config: &Config,
+    clock_cfg: Rc<RefCell<crate::config::ClockConfig>>,
+) -> gtk4::Window {
     let win = create_window(app, AppMode::Lock);
-    let overlay = make_background_overlay();
+    let (overlay, _bg_holder) = make_background_overlay_with_config(config);
     let center = gtk4::Box::new(gtk4::Orientation::Vertical, 4);
     center.set_halign(gtk4::Align::Center);
     center.set_valign(gtk4::Align::Center);
 
-    let (clock, date) = make_clock_widgets();
+    let (clock, date) = make_clock_widgets_with_config(clock_cfg);
     center.append(&clock);
     center.append(&date);
     overlay.add_overlay(&center);
@@ -294,13 +321,15 @@ fn build_primary_window(
     window: &gtk4::Window,
     mode: AppMode,
     theme: Theme,
+    config: Config,
+    css_provider: Option<gtk4::CssProvider>,
     users: Vec<String>,
     sessions: Vec<crate::platform::sessions::SessionEntry>,
     initial_session_idx: usize,
     greetd: Option<GreetdClient>,
     lock_tx: Option<mpsc::Sender<LockMsg>>,
 ) -> (gtk4::Overlay, Rc<SharedUi>) {
-    let overlay = make_background_overlay();
+    let (overlay, bg_holder) = make_background_overlay_with_config(&config);
     let root = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
     root.set_hexpand(true);
     root.set_vexpand(true);
@@ -311,14 +340,16 @@ fn build_primary_window(
 
     let center = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
     center.add_css_class("center-stage");
-    center.set_halign(gtk4::Align::Center);
     center.set_valign(gtk4::Align::Center);
+    apply_stage_position(&center, config.layout.position);
 
-    let (clock_lbl, date_lbl) = make_clock_widgets();
+    let clock_cfg = Rc::new(RefCell::new(config.clock.clone()));
+    let (clock_lbl, date_lbl) = make_clock_widgets_with_config(Rc::clone(&clock_cfg));
     center.append(&clock_lbl);
     center.append(&date_lbl);
 
-    let (avatar_ring, avatar_container) = widgets::build_avatar_frame();
+    let (avatar_ring, avatar_container) = widgets::build_avatar_frame(config.layout.avatar_size);
+    avatar_ring.set_visible(config.layout.show_avatar);
     center.append(&avatar_ring);
 
     let first_user = users.first().cloned().unwrap_or_else(current_username);
@@ -347,10 +378,16 @@ fn build_primary_window(
     let ui = SharedUi::new(
         mode,
         theme,
+        config,
+        clock_cfg,
+        css_provider,
         users,
         sessions,
         initial_session_idx,
+        bg_holder,
         center,
+        clock_lbl,
+        date_lbl,
         avatar_ring,
         avatar_container,
         auth_widgets.fp_badge,
@@ -383,30 +420,43 @@ fn build_bottom_bar(mode: AppMode, ui: Rc<SharedUi>) -> gtk4::CenterBox {
     bar.add_css_class("bottom-bar");
     bar.set_hexpand(true);
 
+    let (show_session, show_keyboard, show_power_cfg) = {
+        let cfg = ui.config.borrow();
+        (
+            cfg.layout.show_session,
+            cfg.layout.show_keyboard,
+            cfg.layout.show_power,
+        )
+    };
+
     let left = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
     left.set_valign(gtk4::Align::End);
     if mode != AppMode::Lock {
         let session_btn = build_session_selector(Rc::clone(&ui));
         session_btn.set_valign(gtk4::Align::End);
+        session_btn.set_visible(show_session);
         left.append(&session_btn);
+        *ui.session_widget.borrow_mut() = Some(session_btn.upcast());
     }
     if let Some(kb) = build_keyboard_selector() {
         kb.set_valign(gtk4::Align::End);
+        kb.set_visible(show_keyboard);
         left.append(&kb);
+        *ui.kb_widget.borrow_mut() = Some(kb.upcast());
     }
     bar.set_start_widget(Some(&left));
 
     if mode == AppMode::Preview {
         let hint = gtk4::Label::new(Some(
-            "Preview:  F1 open  ·  F2 error shake  ·  F3 success fade",
+            "Preview (live reload):  F1 open  ·  F2 error shake  ·  F3 success fade",
         ));
         hint.add_css_class("bar-muted");
         hint.set_valign(gtk4::Align::End);
         bar.set_center_widget(Some(&hint));
     }
 
-    let show_power = mode != AppMode::Lock || std::env::var_os("HYPRGREET_BOOT_LOCK").is_some();
-    if show_power {
+    let allow_power = mode != AppMode::Lock || std::env::var_os("HYPRGREET_BOOT_LOCK").is_some();
+    if allow_power {
         let power_mode = if mode == AppMode::Preview {
             AppMode::Preview
         } else {
@@ -414,7 +464,9 @@ fn build_bottom_bar(mode: AppMode, ui: Rc<SharedUi>) -> gtk4::CenterBox {
         };
         let power = build_power_controls(power_mode);
         power.set_valign(gtk4::Align::End);
+        power.set_visible(show_power_cfg);
         bar.set_end_widget(Some(&power));
+        *ui.power_widget.borrow_mut() = Some(power.upcast());
     }
     bar
 }
@@ -453,4 +505,36 @@ fn wire_interactions(
     pw_submit.connect_clicked(move |_| ui_sub.submit_password());
 
     attach_key_controller(window, ui);
+}
+
+type FileStamp = (Option<SystemTime>, u64);
+
+fn snapshot_watched(paths: &[PathBuf]) -> BTreeMap<PathBuf, FileStamp> {
+    let mut map = BTreeMap::new();
+    for p in paths {
+        if let Ok(meta) = fs::metadata(p) {
+            if meta.is_file() {
+                map.insert(p.clone(), (meta.modified().ok(), meta.len()));
+            }
+        }
+    }
+    map
+}
+
+fn start_preview_hot_reload(ui: Rc<SharedUi>) {
+    let watched = Rc::new(RefCell::new(ui.theme.borrow().watched_files()));
+    let prev_snap = Rc::new(RefCell::new(snapshot_watched(&watched.borrow())));
+
+    glib::timeout_add_local(Duration::from_millis(350), move || {
+        let cur_snap = snapshot_watched(&watched.borrow());
+        if cur_snap != *prev_snap.borrow() {
+            let new_cfg = Config::load_for_mode(false);
+            let new_theme = Theme::load_for_mode_with_config(false, &new_cfg);
+            let new_watched = new_theme.watched_files();
+            ui.reload_live(new_cfg, new_theme);
+            *prev_snap.borrow_mut() = snapshot_watched(&new_watched);
+            *watched.borrow_mut() = new_watched;
+        }
+        glib::ControlFlow::Continue
+    });
 }
