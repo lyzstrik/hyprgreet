@@ -2,7 +2,7 @@
 
 pkgname=hyprgreet-bin
 _pkgname=hyprgreet
-pkgver=0.2.0
+pkgver=0.3.0
 pkgrel=1
 pkgdesc='Unified minimal GTK4 Wayland greeter (greetd) and lockscreen (ext-session-lock-v1) with fingerprint-first UX'
 arch=('x86_64')
@@ -22,7 +22,7 @@ install=hyprgreet-bin.install
 backup=('etc/pam.d/hyprgreet-lock')
 options=('!strip' '!debug')
 source=("https://github.com/lyzstrik/hyprgreet/releases/download/v${pkgver}/${_pkgname}-v${pkgver}-linux-x86_64.tar.gz")
-sha256sums=('5a69ce2d44d54a32d3402b2a107b5443c3a44639c9dcd3bdd39ce098116ba472')
+sha256sums=('1266f96a78ce260823818057079153bce0a68a03abf49c6c4ff3336e1c583f89')
 
 package() {
     cd "${srcdir}/${_pkgname}-v${pkgver}-linux-x86_64"
