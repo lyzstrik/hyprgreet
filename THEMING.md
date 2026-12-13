@@ -52,6 +52,7 @@ show_avatar = true
 show_power = true
 show_keyboard = true
 show_session = true
+show_battery = true # auto-hidden on desktops without a battery
 
 [background]
 path = ""           # optional explicit image path (otherwise auto-detected)
@@ -61,6 +62,9 @@ dim_opacity = 0.72  # 0.0 (bright) .. 1.0 (solid theme bg)
 [auth]
 fingerprint_first = true
 max_fp_tries = 3    # 1..10
+
+[splash]
+ready_layers = []   # optional custom layer-shell namespaces (auto-detects common bars/wallpapers when empty)
 ```
 
 ## Syncing Wallpaper, Config & Avatar (`hyprgreet-sync`)

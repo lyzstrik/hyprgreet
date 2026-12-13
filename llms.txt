@@ -18,13 +18,15 @@
 - `hyprgreet theme list`: Lists built-in, system, and user themes with active marker.
 - `hyprgreet theme set <name>`: Switches the active theme in `~/.config/hyprgreet/config.toml`.
 - `hyprgreet theme new <name> [--from <base>]`: Scaffolds a custom theme in `~/.config/hyprgreet/themes/<name>/`.
+- `hyprgreet doctor` (`check`): Diagnoses `config.toml`, active theme, PAM stacks, `greetd` ownership/mode, `/var/cache/hyprgreet`, `fprintd`, and `hypridle`.
 
 ## Configuration (`~/.config/hyprgreet/config.toml`)
 - `theme`: Active theme name (`HYPRGREET_THEME` env var overrides).
 - `[clock]`: `enabled`, `format` (strftime), `date_format` (strftime).
-- `[layout]`: `position` (`center` | `left` | `right`), `avatar_size` (`48..220`), `show_avatar`, `show_power`, `show_keyboard`, `show_session`.
+- `[layout]`: `position` (`center` | `left` | `right`), `avatar_size` (`48..220`), `show_avatar`, `show_power`, `show_keyboard`, `show_session`, `show_battery`.
 - `[background]`: `path`, `blur_sigma` (`0..64`), `dim_opacity` (`0.0..1.0`).
 - `[auth]`: `fingerprint_first`, `max_fp_tries` (`1..10`).
+- `[splash]`: `ready_layers` (custom Wayland layer-shell namespaces; auto-detects common bars & wallpaper daemons when empty).
 
 ## Architecture & Authentication
 - Language & Toolkit: Rust (edition 2021), `gtk4` (`v4_14`), `gtk4-layer-shell` (`ext-session-lock-v1`), pure-Rust `zbus` (`fprintd`, zero D-Bus C FFI), `libpam`.
@@ -47,5 +49,6 @@ sudo ./install.sh
 hyprgreet init && hyprgreet-sync
 ```
 - Uninstall: `sudo ./uninstall.sh`
-- Arch AUR packaging: `packaging/aur/PKGBUILD`
-- CI & security: GitHub Actions CI, dedicated weekly `cargo-audit` workflow, Dependabot, automated tag releases, and GitHub Pages showcase.
+- Arch Linux prebuilt `.pkg.tar.zst` attached to GitHub Releases (`sudo pacman -U ...`, SLSA-attested) + `packaging/aur/` & `packaging/aur-bin/`
+- Nix Flake: `flake.nix` (`packages`, `devShells`, `overlays`, `homeManagerModules`)
+- CI & security: SHA-pinned Node 24 GitHub Actions, SLSA Build Provenance attestations, CodeQL, OpenSSF Scorecard, dedicated weekly `cargo-audit`, Dependabot, `PR_SET_DUMPABLE`, volatile secret wiping, and greeter Landlock sandbox.

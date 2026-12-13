@@ -37,11 +37,12 @@ jobs:
       - name: Build release binary
         run: cargo build --release --locked
 
-      - name: Package release archive & checksums
+      - name: Package release archive, Arch package & checksums
         env:
           TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
+          VER="${TAG#v}"
           PKG_NAME="hyprgreet-${TAG}-linux-x86_64"
           STAGE="dist/${PKG_NAME}"
           mkdir -p "$STAGE"
@@ -54,16 +55,38 @@ jobs:
           install -m 0644 README.md "$STAGE/README.md"
 
           tar -C dist -czf "dist/${PKG_NAME}.tar.gz" "$PKG_NAME"
+          rm -rf "$STAGE"
+
+          # Build native Arch Linux .pkg.tar.zst directly from packaging/aur-bin/PKGBUILD
+          # so Arch users can install via `pacman -U <release-url>` even without AUR access.
+          TAR_SHA=$(sha256sum "dist/${PKG_NAME}.tar.gz" | awk '{print $1}')
+          id -u builder >/dev/null 2>&1 || useradd -m builder
+          PKG_WORK="/tmp/hyprgreet-pkg"
+          rm -rf "$PKG_WORK"
+          mkdir -p "$PKG_WORK"
+          cp packaging/aur-bin/PKGBUILD packaging/aur-bin/hyprgreet-bin.install "$PKG_WORK/"
+          cp "dist/${PKG_NAME}.tar.gz" "$PKG_WORK/${PKG_NAME}.tar.gz"
+          sed -i \
+            -e "s|^pkgver=.*|pkgver=${VER}|" \
+            -e "s|^source=.*|source=(\"${PKG_NAME}.tar.gz\")|" \
+            -e "s|^sha256sums=.*|sha256sums=('${TAR_SHA}')|" \
+            "$PKG_WORK/PKGBUILD"
+          chown -R builder:builder "$PKG_WORK"
+          su - builder -c "cd '$PKG_WORK' && makepkg -f -d --noconfirm"
+          cp "$PKG_WORK"/hyprgreet-bin-*.pkg.tar.zst dist/
+          rm -rf "$PKG_WORK"
+
           (
             cd dist
-            sha256sum "${PKG_NAME}.tar.gz" > SHA256SUMS.txt
+            sha256sum "${PKG_NAME}.tar.gz" hyprgreet-bin-*.pkg.tar.zst > SHA256SUMS.txt
           )
-          rm -rf "$STAGE"
 
       - name: Attest build provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: 'dist/hyprgreet-*.tar.gz'
+          subject-path: |
+            dist/hyprgreet-*.tar.gz
+            dist/hyprgreet-bin-*.pkg.tar.zst
 
       - name: Upload release artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -71,6 +94,7 @@ jobs:
           name: release-artifacts
           path: |
             dist/hyprgreet-*.tar.gz
+            dist/hyprgreet-bin-*.pkg.tar.zst
             dist/SHA256SUMS.txt
 
   publish:
@@ -95,6 +119,7 @@ jobs:
           gh release create "$TAG" \
             --repo "$GITHUB_REPOSITORY" \
             "dist/hyprgreet-${TAG}-linux-x86_64.tar.gz" \
+            dist/hyprgreet-bin-*.pkg.tar.zst \
             "dist/SHA256SUMS.txt" \
             --title "hyprgreet ${TAG}" \
             --generate-notes \

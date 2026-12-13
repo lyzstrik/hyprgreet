@@ -30,7 +30,7 @@
     "@context": "https://schema.org",
     "@type": "SoftwareApplication",
     "name": "hyprgreet",
-    "softwareVersion": "0.2.0",
+    "softwareVersion": "0.3.0",
     "description": "Unified minimal GTK4 Wayland greeter (greetd) and lockscreen (ext-session-lock-v1) in Rust with pure-Rust zbus fingerprint authentication, declarative config.toml, live preview hot-reload, 6 built-in themes, and a matching Plymouth LUKS boot splash.",
     "applicationCategory": "UtilitiesApplication",
     "operatingSystem": "Linux (Wayland / Hyprland)",
@@ -303,7 +303,7 @@
         <a href="#studio">Themes</a>
         <a href="#features">Features</a>
         <a href="#install">Install</a>
-        <a href="https://github.com/lyzstrik/hyprgreet/releases">v0.2.0</a>
+        <a href="https://github.com/lyzstrik/hyprgreet/releases">v0.3.0</a>
         <a class="btn" href="https://github.com/lyzstrik/hyprgreet">GitHub</a>
       </nav>
     </div>
@@ -311,7 +311,7 @@
 
   <main class="wrap">
     <section class="hero">
-      <div class="pill-tag">v0.2.0 · Rust + GTK4 + Wayland · MIT</div>
+      <div class="pill-tag">v0.3.0 · Rust + GTK4 + Wayland · MIT</div>
       <h1>One minimal Rust binary from LUKS boot to Hyprland lockscreen.</h1>
       <p class="subtitle">
         Fingerprint-first <code>greetd</code> greeter &amp; <code>ext-session-lock-v1</code> lockscreen with
@@ -453,21 +453,20 @@
             <div class="ctrl-label" style="margin:0">Build &amp; Install (Arch Linux)</div>
             <button class="copy-btn" data-copy="installCmd" type="button">Copy</button>
           </div>
-          <pre class="code" id="installCmd">sudo pacman -S rust gtk4 gtk4-layer-shell pam pkgconf greetd
-git clone https://github.com/lyzstrik/hyprgreet.git &amp;&amp; cd hyprgreet
-cargo build --release &amp;&amp; sudo ./install.sh
-hyprgreet init &amp;&amp; hyprgreet-sync</pre>
+          <pre class="code" id="installCmd"># Arch Linux (prebuilt pacman package — no AUR needed)
+sudo pacman -U https://github.com/lyzstrik/hyprgreet/releases/download/v0.3.0/hyprgreet-bin-0.3.0-1-x86_64.pkg.tar.zst
+hyprgreet init &amp;&amp; hyprgreet-sync &amp;&amp; hyprgreet doctor</pre>
         </div>
         <div class="card">
-          <div class="ctrl-label">Extras &amp; Packaging</div>
-          <pre class="code"># Arch AUR PKGBUILD
-packaging/aur/PKGBUILD
+          <div class="ctrl-label">Source, Nix Flake &amp; Extras</div>
+          <pre class="code"># NixOS / Home Manager Flake
+nix profile install github:lyzstrik/hyprgreet
+
+# Build from source
+cargo build --release &amp;&amp; sudo ./install.sh
 
 # Optional Plymouth LUKS theme
-sudo ./scripts/setup-plymouth.sh
-
-# Clean uninstall
-sudo ./uninstall.sh</pre>
+sudo ./scripts/setup-plymouth.sh</pre>
         </div>
       </div>
     </section>

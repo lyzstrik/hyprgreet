@@ -2,6 +2,19 @@
 
 All notable changes to this project are documented here.
 
+## [v0.3.0] - 2026-12-14
+
+### Added
+- **Process & memory security hardening**: Calls `prctl(PR_SET_DUMPABLE, 0)` on startup, securely wipes password buffers in RAM (`write_volatile` + atomic fence) across PAM and `greetd`, and applies best-effort Linux **Landlock** filesystem confinement in `--greeter` mode.
+- **System diagnostics (`hyprgreet doctor` / `check`)**: Verifies `config.toml`, active theme, PAM stacks, `/etc/greetd/config.toml` ownership/mode, `/var/cache/hyprgreet`, `fprintd` reachability, and `hypridle` config.
+- **Laptop & lockscreen UX polish**: Live `CAPS LOCK` warning badge on password entry (`GdkDevice`), optional bottom-bar battery pill (`/sys/class/power_supply/BAT*`, `[layout] show_battery = true`, 30s refresh + hot-reload), FIDO2/YubiKey (`pam_u2f`) prompt feedback, and [`pam/README.md`](pam/README.md).
+- **Wayle-independent splash readiness**: Auto-detects common Wayland bars & wallpaper daemons (`waybar`, `wayle-bar`, `quickshell`, `ags`, `hyprpanel`, `eww`, `hyprpaper`, `awww`, `swww`, etc.) and supports custom `[splash] ready_layers` in `config.toml`.
+- **Prebuilt Arch `.pkg.tar.zst` releases, `aur-bin` & Nix flake**: Every GitHub Release now ships a native Arch Linux `.pkg.tar.zst` installable via `pacman -U` (no AUR account needed) with SLSA Build Provenance attestations, alongside `packaging/aur-bin/` and `flake.nix` (`packages`, `devShells`, `overlays`, `homeManagerModules`).
+- **Supply-chain & GitHub security**: All GitHub Actions pinned to verified Node 24 40-char commit SHAs with least-privilege permissions, SLSA Build Provenance attestations, CodeQL (`actions` + `python`), OpenSSF Scorecard, `.github/CODEOWNERS`, and updated [`SECURITY.md`](SECURITY.md).
+
+### Changed
+- Upgraded `gtk4` dependency from `0.9` to `0.11`.
+
 ## [v0.2.0] - 2026-12-13
 
 ### Added

@@ -1,6 +1,6 @@
 pkgbase = hyprgreet-git
 	pkgdesc = Unified minimal GTK4 Wayland greeter (greetd) and lockscreen (ext-session-lock-v1) with fingerprint-first UX
-	pkgver = 0.2.0
+	pkgver = 0.3.0
 	pkgrel = 1
 	url = https://github.com/lyzstrik/hyprgreet
 	install = hyprgreet-git.install
