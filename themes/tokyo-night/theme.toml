@@ -1,0 +1,18 @@
+# Tokyo Night theme for hyprgreet (compatible with wayle styling.palette)
+# Official palette: https://github.com/enkia/tokyo-night-vscode-theme (Night)
+# Preview with: hyprgreet theme set tokyo-night && hyprgreet --preview
+
+[general]
+font-sans = "JetBrainsMono Nerd Font"
+
+[styling.palette]
+bg = "#1a1b26"
+surface = "#24283b"
+elevated = "#292e42"
+fg = "#c0caf5"
+fg-muted = "#7aa2f7"
+primary = "#bb9af7"
+red = "#f7768e"
+yellow = "#e0af68"
+green = "#9ece6a"
+blue = "#7aa2f7"

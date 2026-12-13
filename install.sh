@@ -31,7 +31,7 @@ install -Dm755 -o root -g root "$SCRIPT_DIR/scripts/initial-hyprland" /usr/lib/h
 install -Dm755 -o root -g root "$SCRIPT_DIR/scripts/check-password-only" /usr/lib/hyprgreet/check-password-only
 install -Dm644 -o root -g root "$SCRIPT_DIR/system/greetd-hyprland.lua" /usr/lib/hyprgreet/greetd-hyprland.lua
 
-# External theme assets (override via ~/.config/hyprgreet/ or HYPRGREET_THEME=<name>)
+# External theme assets (all themes/* presets; configure via `hyprgreet init` / `hyprgreet theme set <name>`)
 install -d -m 0755 -o root -g root /usr/share/hyprgreet/themes
 for theme_dir in "$SCRIPT_DIR"/themes/*/; do
     [ -d "$theme_dir" ] || continue
@@ -98,3 +98,4 @@ if [ -d /usr/share/plymouth/themes ]; then
 fi
 
 echo "hyprgreet installed successfully."
+echo "Run 'hyprgreet init' to create ~/.config/hyprgreet/config.toml and 'hyprgreet-sync' to sync your theme & wallpaper."

@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
-# Syncs the current user's wayle palette, avatar (~/.face), blurred wallpaper, and
-# keyboard layouts into /var/cache/hyprgreet/ using private mktemp staging.
+# Syncs the current user's config.toml, theme palette, avatar (~/.face), blurred wallpaper,
+# and keyboard layouts into /var/cache/hyprgreet/ using private mktemp staging.
+# Works standalone (no wayle required) with auto-detection for config.toml, wayle, awww, swww, and hyprpaper.
 set -euo pipefail
 
 CACHE_DIR="/var/cache/hyprgreet"
-WAYLE_CFG="${XDG_CONFIG_HOME:-$HOME/.config}/wayle/config.toml"
+CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
+USER_CFG="$CONFIG_HOME/hyprgreet/config.toml"
+USER_THEME="$CONFIG_HOME/hyprgreet/theme.toml"
+WAYLE_CFG="$CONFIG_HOME/wayle/config.toml"
 AVATAR_SRC="${1:-$HOME/.face}"
 WALL_ARG="${2:-}"
 
@@ -24,13 +28,75 @@ publish_file() {
     mv -f "$src" "$dst"
 }
 
-# 1. Theme palette from wayle
-if [ -f "$WAYLE_CFG" ]; then
+# Read a simple scalar value from a specific [section] of a TOML file.
+read_toml_key() {
+    local file="$1"
+    local target_section="$2"
+    local target_key="$3"
+    [ -f "$file" ] || return 0
+    awk -v sec="$target_section" -v key="$target_key" '
+        BEGIN { cur = "" }
+        {
+            line = $0
+            sub(/^[ \t]+/, "", line)
+            if (line == "" || line ~ /^#/) next
+            if (line ~ /^\[[^]]+\]/) {
+                sub(/^\[/, "", line)
+                sub(/\].*$/, "", line)
+                gsub(/^[ \t]+|[ \t]+$/, "", line)
+                cur = line
+                next
+            }
+            if (cur != sec) next
+            idx = index(line, "=")
+            if (idx == 0) next
+            k = substr(line, 1, idx - 1)
+            v = substr(line, idx + 1)
+            gsub(/^[ \t]+|[ \t]+$/, "", k)
+            if (k != key) next
+            sub(/[ \t]*#.*$/, "", v)
+            gsub(/^[ \t]+|[ \t]+$/, "", v)
+            if ((v ~ /^".*"$/) || (v ~ /^\x27.*\x27$/)) {
+                v = substr(v, 2, length(v) - 2)
+            }
+            print v
+            exit
+        }
+    ' "$file"
+}
+
+expand_tilde() {
+    local p="$1"
+    if [[ "$p" == "~/"* ]]; then
+        printf '%s/%s\n' "$HOME" "${p#~/}"
+    else
+        printf '%s\n' "$p"
+    fi
+}
+
+# 1. Sync config.toml (for greeter theme, clock, layout, dim_opacity, and auth defaults)
+CFG_WALL=""
+BLUR_SIGMA="7"
+if [ -f "$USER_CFG" ]; then
+    cp -f "$USER_CFG" "$STAGE/config.toml"
+    publish_file "$STAGE/config.toml" "config.toml"
+    CFG_WALL=$(read_toml_key "$USER_CFG" "background" "path" || true)
+    CFG_SIGMA=$(read_toml_key "$USER_CFG" "background" "blur_sigma" || true)
+    if [[ "$CFG_SIGMA" =~ ^[0-9]+$ ]] && [ "$CFG_SIGMA" -le 64 ]; then
+        BLUR_SIGMA="$CFG_SIGMA"
+    fi
+fi
+
+# 2. Theme palette (user ~/.config/hyprgreet/theme.toml -> optional wayle config.toml)
+if [ -f "$USER_THEME" ]; then
+    cp -f "$USER_THEME" "$STAGE/theme.toml"
+    publish_file "$STAGE/theme.toml" "theme.toml"
+elif [ -f "$WAYLE_CFG" ]; then
     cp -f "$WAYLE_CFG" "$STAGE/theme.toml"
     publish_file "$STAGE/theme.toml" "theme.toml"
 fi
 
-# 2. Profile avatar (~/.face) -> 256x256 square PNG
+# 3. Profile avatar (~/.face) -> 256x256 square PNG
 if [ -f "$AVATAR_SRC" ]; then
     if command -v magick >/dev/null 2>&1; then
         magick -limit memory 128MiB -limit map 256MiB "$AVATAR_SRC" \
@@ -42,8 +108,14 @@ if [ -f "$AVATAR_SRC" ]; then
     publish_file "$STAGE/avatar.png" "avatar.png"
 fi
 
-# 3. Current wallpaper (explicit arg -> wayle -> awww -> swww -> hypr wallpaper dir)
+# 4. Current wallpaper (CLI arg -> config.toml -> wayle -> awww -> swww -> hyprpaper -> hypr dir)
 WALL_PATH="$WALL_ARG"
+if [ -z "$WALL_PATH" ] && [ -n "$CFG_WALL" ]; then
+    CANDIDATE=$(expand_tilde "$CFG_WALL")
+    if [ -f "$CANDIDATE" ]; then
+        WALL_PATH="$CANDIDATE"
+    fi
+fi
 if [ -z "$WALL_PATH" ] && command -v wayle >/dev/null 2>&1; then
     WAYLE_WALL=$(wayle wallpaper info 2>/dev/null | sed -n 's/^Current:[[:space:]]*//p' | head -n1 || true)
     if [ -n "$WAYLE_WALL" ] && [ "$WAYLE_WALL" != "(none)" ] && [ -f "$WAYLE_WALL" ]; then
@@ -56,8 +128,23 @@ fi
 if [ -z "$WALL_PATH" ] && command -v swww >/dev/null 2>&1; then
     WALL_PATH=$(swww query 2>/dev/null | sed -n 's/.*image: //p' | head -n1 || true)
 fi
+if [ -z "$WALL_PATH" ] && command -v hyprctl >/dev/null 2>&1; then
+    HP_ACTIVE=$(hyprctl hyprpaper listactive 2>/dev/null | sed -n 's/^[^=]*=[[:space:]]*//p' | head -n1 || true)
+    if [ -n "$HP_ACTIVE" ]; then
+        HP_ACTIVE=$(expand_tilde "$HP_ACTIVE")
+        [ -f "$HP_ACTIVE" ] && WALL_PATH="$HP_ACTIVE"
+    fi
+fi
+if [ -z "$WALL_PATH" ] && [ -f "$CONFIG_HOME/hypr/hyprpaper.conf" ]; then
+    HP_CONF=$(sed -nE 's/^[[:space:]]*(wallpaper|preload)[[:space:]]*=[[:space:]]*([^,]*,)?[[:space:]]*//p' \
+        "$CONFIG_HOME/hypr/hyprpaper.conf" | head -n1 || true)
+    if [ -n "$HP_CONF" ]; then
+        HP_CONF=$(expand_tilde "$HP_CONF")
+        [ -f "$HP_CONF" ] && WALL_PATH="$HP_CONF"
+    fi
+fi
 if [ -z "$WALL_PATH" ] || [ ! -f "$WALL_PATH" ]; then
-    WALL_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/hypr/wallpaper"
+    WALL_DIR="$CONFIG_HOME/hypr/wallpaper"
     if [ -d "$WALL_DIR" ]; then
         WALL_PATH=$(find "$WALL_DIR" -maxdepth 1 -type f \( -name '*.png' -o -name '*.jpg' -o -name '*.webp' \) | sort | head -n1 || true)
     fi
@@ -65,16 +152,22 @@ fi
 
 if [ -n "$WALL_PATH" ] && [ -f "$WALL_PATH" ]; then
     if command -v magick >/dev/null 2>&1; then
-        magick -limit memory 256MiB -limit map 512MiB "$WALL_PATH" \
-            -auto-orient -resize 1920x1080^ -gravity center -extent 1920x1080 \
-            -scale 25% -blur 0x7 -resize 1920x1080! "$STAGE/wallpaper-blur.png"
+        if [ "$BLUR_SIGMA" -gt 0 ]; then
+            magick -limit memory 256MiB -limit map 512MiB "$WALL_PATH" \
+                -auto-orient -resize 1920x1080^ -gravity center -extent 1920x1080 \
+                -scale 25% -blur "0x${BLUR_SIGMA}" -resize 1920x1080! "$STAGE/wallpaper-blur.png"
+        else
+            magick -limit memory 256MiB -limit map 512MiB "$WALL_PATH" \
+                -auto-orient -resize 1920x1080^ -gravity center -extent 1920x1080 \
+                "$STAGE/wallpaper-blur.png"
+        fi
     else
         cp -f "$WALL_PATH" "$STAGE/wallpaper-blur.png"
     fi
     publish_file "$STAGE/wallpaper-blur.png" "wallpaper-blur.png"
 fi
 
-# 4. Keyboard layouts from Hyprland -> shared cache for greeter
+# 5. Keyboard layouts from Hyprland -> shared cache for greeter
 KB_LAYOUTS=""
 if command -v hyprctl >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
     KB_LAYOUTS=$(hyprctl devices -j 2>/dev/null \

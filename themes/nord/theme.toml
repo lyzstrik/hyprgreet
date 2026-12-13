@@ -1,0 +1,18 @@
+# Nord theme for hyprgreet (compatible with wayle styling.palette)
+# Official palette: https://www.nordtheme.com (Polar Night & Frost)
+# Preview with: hyprgreet theme set nord && hyprgreet --preview
+
+[general]
+font-sans = "JetBrainsMono Nerd Font"
+
+[styling.palette]
+bg = "#2e3440"
+surface = "#3b4252"
+elevated = "#434c5e"
+fg = "#eceff4"
+fg-muted = "#d8dee9"
+primary = "#88c0d0"
+red = "#bf616a"
+yellow = "#ebcb8b"
+green = "#a3be8c"
+blue = "#88c0d0"
