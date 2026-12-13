@@ -1,6 +1,6 @@
 [package]
 name = "hyprgreet"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 description = "Unified minimal GTK4 Wayland greeter (greetd) and lockscreen (ext-session-lock-v1) with fingerprint-first Windows Hello UX"
 license = "MIT"

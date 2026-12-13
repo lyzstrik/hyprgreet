@@ -2,7 +2,7 @@
 
 pkgname=hyprgreet-git
 _pkgname=hyprgreet
-pkgver=0.1.0
+pkgver=0.2.0
 pkgrel=1
 pkgdesc='Unified minimal GTK4 Wayland greeter (greetd) and lockscreen (ext-session-lock-v1) with fingerprint-first UX'
 arch=('x86_64' 'aarch64')
@@ -30,7 +30,7 @@ pkgver() {
     (
         set -o pipefail
         git describe --long --tags --abbrev=7 2>/dev/null | sed 's/^v//;s/\([^-]*-g\)/r\1/;s/-/./g' ||
-            printf '0.1.0.r%s.%s' "$(git rev-list --count HEAD)" "$(git rev-parse --short=7 HEAD)"
+            printf '0.2.0.r%s.%s' "$(git rev-list --count HEAD)" "$(git rev-parse --short=7 HEAD)"
     )
 }
 
