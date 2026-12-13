@@ -12,6 +12,7 @@ use crate::auth::fprint::{self, FprintEvent};
 use crate::auth::greetd::GreetdClient;
 use crate::auth::pam;
 use crate::config::{ClockConfig, Config};
+use crate::platform::battery::read_battery;
 use crate::platform::sessions::{current_username, SessionEntry};
 use crate::theme::Theme;
 
@@ -83,6 +84,7 @@ pub struct SharedUi {
     pub session_widget: RefCell<Option<gtk4::Widget>>,
     pub kb_widget: RefCell<Option<gtk4::Widget>>,
     pub power_widget: RefCell<Option<gtk4::Widget>>,
+    pub battery_widget: RefCell<Option<gtk4::Label>>,
 
     pub greetd: Option<GreetdClient>,
     pub fp_cancel: RefCell<Option<Arc<AtomicBool>>>,
@@ -158,6 +160,7 @@ impl SharedUi {
             session_widget: RefCell::new(None),
             kb_widget: RefCell::new(None),
             power_widget: RefCell::new(None),
+            battery_widget: RefCell::new(None),
             greetd,
             fp_cancel: RefCell::new(None),
             lock_tx,
@@ -273,8 +276,25 @@ impl SharedUi {
         if avatar_size_changed {
             self.refresh_avatar();
         }
+        self.refresh_battery();
         self.set_fp_icon(self.fp_icon_verified.get(), self.fp_icon_tone.get());
         self.set_status(&format!("Live reload: {theme_name}"), "scanning");
+    }
+
+    /// Re-reads sysfs; hides the pill when disabled in config or no battery exists.
+    pub fn refresh_battery(&self) {
+        let Some(ref pill) = *self.battery_widget.borrow() else {
+            return;
+        };
+        let info = if self.config.borrow().layout.show_battery {
+            read_battery()
+        } else {
+            None
+        };
+        if let Some(ref b) = info {
+            pill.set_text(&b.label());
+        }
+        pill.set_visible(info.is_some());
     }
 
     pub fn trigger_shake(&self) {

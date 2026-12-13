@@ -1,3 +1,4 @@
+use gtk4::gdk;
 use gtk4::glib;
 use gtk4::prelude::*;
 use std::cell::{Cell, RefCell};
@@ -249,6 +250,51 @@ pub fn build_auth_stack(theme: &Theme) -> AuthWidgets {
         pw_entry,
         pw_submit,
     }
+}
+
+/// Subtle `CAPS LOCK` pill, revealed only while Caps Lock is on and the password page is shown.
+pub fn build_caps_warning(auth_stack: &gtk4::Stack) -> gtk4::Revealer {
+    let label = gtk4::Label::new(Some("󰘲  CAPS LOCK"));
+    label.add_css_class("caps-warning");
+    label.set_halign(gtk4::Align::Center);
+
+    let revealer = gtk4::Revealer::new();
+    revealer.set_transition_type(gtk4::RevealerTransitionType::SlideDown);
+    revealer.set_transition_duration(140);
+    revealer.set_child(Some(&label));
+
+    // No keyboard device (e.g. headless preview): the pill simply never shows.
+    let Some(keyboard) = gdk::Display::default()
+        .and_then(|d| d.default_seat())
+        .and_then(|s| s.keyboard())
+    else {
+        return revealer;
+    };
+
+    let update = {
+        let (rev, stack, kbd) = (revealer.clone(), auth_stack.clone(), keyboard.clone());
+        Rc::new(move || {
+            let pw_visible = stack.visible_child_name().as_deref() == Some("password");
+            rev.set_reveal_child(pw_visible && kbd.is_caps_locked());
+        })
+    };
+    let on_caps = Rc::clone(&update);
+    keyboard.connect_caps_lock_state_notify(move |_| on_caps());
+    let on_page = Rc::clone(&update);
+    auth_stack.connect_visible_child_name_notify(move |_| on_page());
+    update();
+    revealer
+}
+
+/// Non-interactive battery pill; content and visibility are driven by `SharedUi::refresh_battery`.
+pub fn build_battery_pill() -> gtk4::Label {
+    let pill = gtk4::Label::new(None);
+    pill.add_css_class("bar-pill");
+    pill.add_css_class("battery-pill");
+    pill.set_valign(gtk4::Align::Center);
+    pill.set_can_target(false);
+    pill.set_visible(false);
+    pill
 }
 
 pub fn build_method_switcher() -> (gtk4::Box, gtk4::Box, gtk4::Button, gtk4::Button) {

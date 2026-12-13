@@ -116,16 +116,7 @@ pub fn poll_greetd_events(ui: Rc<SharedUi>, rx: Receiver<GreetdEvent>, app: gtk4
                     }
                     ui.pw_entry.grab_focus();
                 }
-                GreetdEvent::Info(msg) => {
-                    let st = if msg.to_lowercase().contains("match")
-                        || msg.to_lowercase().contains("try")
-                    {
-                        "warn"
-                    } else {
-                        "scanning"
-                    };
-                    ui.set_status(&msg, st);
-                }
+                GreetdEvent::Info(msg) => ui.set_status(&msg, info_state(&msg)),
                 GreetdEvent::Error(err) => {
                     ui.auth_busy.set(false);
                     ui.pw_entry.set_sensitive(true);
@@ -160,6 +151,19 @@ pub fn poll_greetd_events(ui: Rc<SharedUi>, rx: Receiver<GreetdEvent>, app: gtk4
         }
         glib::ControlFlow::Continue
     });
+}
+
+/// Status state for a PAM info message: FIDO2/U2F touch prompts read as "scanning", not warnings.
+fn info_state(msg: &str) -> &'static str {
+    let lower = msg.to_lowercase();
+    let is_security_key = ["touch the device", "security key", "u2f", "fido", "yubikey"]
+        .iter()
+        .any(|k| lower.contains(k));
+    if !is_security_key && (lower.contains("match") || lower.contains("try")) {
+        "warn"
+    } else {
+        "scanning"
+    }
 }
 
 pub fn poll_lock_events(ui: Rc<SharedUi>, rx: Receiver<LockMsg>) {
@@ -245,4 +249,19 @@ pub fn poll_lock_events(ui: Rc<SharedUi>, rx: Receiver<LockMsg>) {
         }
         glib::ControlFlow::Continue
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::info_state;
+
+    #[test]
+    fn security_key_prompts_scan_instead_of_warn() {
+        assert_eq!(info_state("Please touch the device."), "scanning");
+        assert_eq!(info_state("Touch your YubiKey (try again)"), "scanning");
+        assert_eq!(info_state("Insert your U2F device"), "scanning");
+        assert_eq!(info_state("FIDO2 key: retry"), "scanning");
+        assert_eq!(info_state("Didn't match — try again"), "warn");
+        assert_eq!(info_state("Touch the sensor"), "scanning");
+    }
 }

@@ -49,6 +49,7 @@ pub struct LayoutConfig {
     pub show_power: bool,
     pub show_keyboard: bool,
     pub show_session: bool,
+    pub show_battery: bool,
 }
 
 impl Default for LayoutConfig {
@@ -60,6 +61,7 @@ impl Default for LayoutConfig {
             show_power: true,
             show_keyboard: true,
             show_session: true,
+            show_battery: true,
         }
     }
 }
@@ -97,12 +99,20 @@ impl Default for AuthConfig {
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
+pub struct SplashConfig {
+    /// Layer-shell namespaces the splash waits for before fading out.
+    #[allow(dead_code)] // consumed by the splash readiness wait in src/splash.rs
+    pub ready_layers: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Config {
     pub theme: Option<String>,
     pub clock: ClockConfig,
     pub layout: LayoutConfig,
     pub background: BackgroundConfig,
     pub auth: AuthConfig,
+    pub splash: SplashConfig,
 }
 
 impl Config {
@@ -206,6 +216,20 @@ impl Config {
                         self.layout.show_session = b;
                     }
                 }
+                ("layout", "show_battery") => {
+                    if let Some(b) = parse_bool(val) {
+                        self.layout.show_battery = b;
+                    }
+                }
+                ("splash", "ready_layers") => {
+                    if let Some(layers) = parse_toml_string_array(val) {
+                        self.splash.ready_layers = layers
+                            .into_iter()
+                            .filter(|l| !l.is_empty() && l.len() <= 64)
+                            .take(16)
+                            .collect();
+                    }
+                }
                 ("background", "path") => {
                     let s = parse_toml_string(val);
                     if s.is_empty() {
@@ -276,6 +300,7 @@ show_avatar = true
 show_power = true
 show_keyboard = true
 show_session = true
+show_battery = true # laptops only; hidden automatically without a battery
 
 [background]
 path = ""           # optional explicit wallpaper path (otherwise auto-detected)
@@ -285,6 +310,9 @@ dim_opacity = 0.72  # 0.0 (bright) .. 1.0 (solid theme bg)
 [auth]
 fingerprint_first = true
 max_fp_tries = 3
+
+[splash]
+ready_layers = []   # e.g. ["waybar", "hyprpaper"]: layer namespaces to wait for
 "#
     )
 }
@@ -367,6 +395,31 @@ fn parse_toml_string(val: &str) -> String {
     }
 }
 
+/// Parses a single-line TOML array of strings: `["a", 'b',]`. Returns `None` if malformed.
+// shortcut: no multi-line arrays or escape sequences, upgrade if layer names ever need them.
+fn parse_toml_string_array(val: &str) -> Option<Vec<String>> {
+    let mut rest = val
+        .trim()
+        .strip_prefix('[')?
+        .strip_suffix(']')?
+        .trim_start();
+    let mut out = Vec::new();
+    while let Some(quote) = rest.chars().next() {
+        if quote != '"' && quote != '\'' {
+            return None;
+        }
+        let end = rest[1..].find(quote)? + 1;
+        out.push(rest[1..end].to_string());
+        rest = rest[end + 1..].trim_start();
+        if let Some(after_comma) = rest.strip_prefix(',') {
+            rest = after_comma.trim_start();
+        } else if !rest.is_empty() {
+            return None;
+        }
+    }
+    Some(out)
+}
+
 fn parse_bool(val: &str) -> Option<bool> {
     match val.trim() {
         "true" => Some(true),
@@ -418,6 +471,7 @@ show_avatar = false
 show_power = false
 show_keyboard = true
 show_session = false
+show_battery = false
 
 [background]
 path = "/usr/share/backgrounds/wall.png"
@@ -427,6 +481,9 @@ dim_opacity = 0.45
 [auth]
 fingerprint_first = false
 max_fp_tries = 5
+
+[splash]
+ready_layers = ["waybar", 'hyprpaper', ] # trailing comma ok
 "##;
         let mut cfg = Config::default();
         cfg.apply_toml(raw, false);
@@ -449,6 +506,38 @@ max_fp_tries = 5
         assert_eq!(cfg.background.dim_opacity, Some(0.45));
         assert!(!cfg.auth.fingerprint_first);
         assert_eq!(cfg.auth.max_fp_tries, 5);
+        assert!(!cfg.layout.show_battery);
+        assert_eq!(cfg.splash.ready_layers, vec!["waybar", "hyprpaper"]);
+    }
+
+    #[test]
+    fn new_fields_default_and_template_round_trip() {
+        let cfg = Config::default();
+        assert!(cfg.layout.show_battery);
+        assert!(cfg.splash.ready_layers.is_empty());
+
+        let mut parsed = Config::default();
+        parsed.apply_toml(&default_config_template("nord"), false);
+        assert!(parsed.layout.show_battery);
+        assert!(parsed.splash.ready_layers.is_empty());
+    }
+
+    #[test]
+    fn parses_toml_string_arrays() {
+        assert_eq!(parse_toml_string_array("[]"), Some(vec![]));
+        assert_eq!(
+            parse_toml_string_array(r#"[ "a,b" , 'c' ]"#),
+            Some(vec!["a,b".to_string(), "c".to_string()])
+        );
+        assert_eq!(parse_toml_string_array("[waybar]"), None);
+        assert_eq!(parse_toml_string_array(r#"["a" "b"]"#), None);
+        assert_eq!(parse_toml_string_array(r#"["unterminated]"#), None);
+        assert_eq!(parse_toml_string_array("["), None);
+
+        let mut cfg = Config::default();
+        cfg.apply_toml("[splash]\nready_layers = [\"waybar\"]\n", false);
+        cfg.apply_toml("[splash]\nready_layers = [oops]\n", false);
+        assert_eq!(cfg.splash.ready_layers, vec!["waybar"]);
     }
 
     #[test]

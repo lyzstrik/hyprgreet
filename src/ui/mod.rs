@@ -24,8 +24,9 @@ use crate::theme::Theme;
 use self::events::{attach_key_controller, poll_greetd_events, poll_lock_events};
 use self::state::{AppMode, AuthMethod, LockMsg, SharedUi};
 use self::widgets::{
-    apply_stage_position, build_keyboard_selector, build_power_controls, build_session_selector,
-    make_background_overlay_with_config, make_clock_widgets_with_config,
+    apply_stage_position, build_battery_pill, build_caps_warning, build_keyboard_selector,
+    build_power_controls, build_session_selector, make_background_overlay_with_config,
+    make_clock_widgets_with_config,
 };
 
 pub fn build_app_ui(
@@ -361,6 +362,7 @@ fn build_primary_window(
 
     let auth_widgets = widgets::build_auth_stack(&theme);
     center.append(&auth_widgets.stack);
+    center.append(&build_caps_warning(&auth_widgets.stack));
 
     let status_label = gtk4::Label::new(Some("Touch the sensor"));
     status_label.add_css_class("status-label");
@@ -455,6 +457,18 @@ fn build_bottom_bar(mode: AppMode, ui: Rc<SharedUi>) -> gtk4::CenterBox {
         bar.set_center_widget(Some(&hint));
     }
 
+    let right = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
+    right.set_valign(gtk4::Align::End);
+    let battery = build_battery_pill();
+    right.append(&battery);
+    *ui.battery_widget.borrow_mut() = Some(battery);
+    ui.refresh_battery();
+    let ui_bat = Rc::clone(&ui);
+    glib::timeout_add_local(Duration::from_secs(30), move || {
+        ui_bat.refresh_battery();
+        glib::ControlFlow::Continue
+    });
+
     let allow_power = mode != AppMode::Lock || std::env::var_os("HYPRGREET_BOOT_LOCK").is_some();
     if allow_power {
         let power_mode = if mode == AppMode::Preview {
@@ -465,9 +479,10 @@ fn build_bottom_bar(mode: AppMode, ui: Rc<SharedUi>) -> gtk4::CenterBox {
         let power = build_power_controls(power_mode);
         power.set_valign(gtk4::Align::End);
         power.set_visible(show_power_cfg);
-        bar.set_end_widget(Some(&power));
+        right.append(&power);
         *ui.power_widget.borrow_mut() = Some(power.upcast());
     }
+    bar.set_end_widget(Some(&right));
     bar
 }
 
