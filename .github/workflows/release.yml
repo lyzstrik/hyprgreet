@@ -19,7 +19,7 @@ jobs:
       image: archlinux:base-devel
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install Rust, GTK4, gtk4-layer-shell & PAM
         run: |
