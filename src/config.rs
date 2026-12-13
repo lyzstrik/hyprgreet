@@ -101,7 +101,6 @@ impl Default for AuthConfig {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SplashConfig {
     /// Layer-shell namespaces the splash waits for before fading out.
-    #[allow(dead_code)] // consumed by the splash readiness wait in src/splash.rs
     pub ready_layers: Vec<String>,
 }
 

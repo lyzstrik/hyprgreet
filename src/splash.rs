@@ -39,7 +39,14 @@ pub fn build_splash_ui(app: &gtk4::Application, demo: bool) {
         curtains.push(sec_curtain);
     }
 
-    start_lifecycle(app.clone(), curtains, segs, avatar_ring, demo);
+    start_lifecycle(
+        app.clone(),
+        curtains,
+        segs,
+        avatar_ring,
+        demo,
+        config.splash.ready_layers,
+    );
 }
 
 fn build_primary_splash(
@@ -117,6 +124,7 @@ fn start_lifecycle(
     segs: Vec<gtk4::Box>,
     avatar_ring: gtk4::Box,
     demo: bool,
+    ready_layers: Vec<String>,
 ) {
     let started = Instant::now();
     let min_dwell = Duration::from_millis(if demo { 1300 } else { 650 });
@@ -154,7 +162,7 @@ fn start_lifecycle(
         let ready = if demo {
             elapsed >= min_dwell
         } else {
-            elapsed >= max_wait || (elapsed >= min_dwell && desktop_is_ready())
+            elapsed >= max_wait || (elapsed >= min_dwell && desktop_is_ready(&ready_layers))
         };
         if !ready {
             return glib::ControlFlow::Continue;
@@ -179,7 +187,7 @@ fn start_lifecycle(
     });
 }
 
-fn desktop_is_ready() -> bool {
+fn desktop_is_ready(custom_layers: &[String]) -> bool {
     let Ok(out) = Command::new("hyprctl").args(["layers", "-j"]).output() else {
         return false;
     };
@@ -187,7 +195,7 @@ fn desktop_is_ready() -> bool {
         return false;
     }
     let text = String::from_utf8_lossy(&out.stdout);
-    layers_indicate_ready(&text, &[])
+    layers_indicate_ready(&text, custom_layers)
 }
 
 fn layers_indicate_ready(layers_json: &str, custom_layers: &[String]) -> bool {
