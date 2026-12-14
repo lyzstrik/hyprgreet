@@ -17,9 +17,15 @@
   # Verify SLSA build provenance against the official repository
   gh attestation verify hyprgreet-v<version>-linux-x86_64.tar.gz --repo lyzstrik/hyprgreet
 
+  # Verify detached hardware OpenPGP signature (keys.openpgp.org)
+  gpg --keyserver hkps://keys.openpgp.org --recv-keys 6D7751DD14C15D7B645380276DA6827081C2F95D
+  gpg --verify SHA256SUMS.txt.asc SHA256SUMS.txt
+
   # Verify SHA-256 checksum
   sha256sum -c SHA256SUMS.txt
   ```
+
+- **Maintainer OpenPGP Fingerprint**: `6D77 51DD 14C1 5D7B 6453 8027 6DA6 8270 81C2 F95D` (`keys.openpgp.org` / `https://github.com/lyzstrik.gpg`).
 
 - **Hardened CI/CD & continuous scanning**:
   - All third-party GitHub Actions are pinned to immutable 40-character commit SHAs with least-privilege per-job `permissions:` and `persist-credentials: false`.
